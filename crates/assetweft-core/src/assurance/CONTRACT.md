@@ -148,6 +148,50 @@ returns lowercase hex. Pass rotations through `canonical_quaternion` before
 hashing so equivalent signs produce the same digest. Component-level SEMANTIC
 execution remains a caller responsibility.
 
+## Q6 fixed character attachment calibration
+
+`checks::compare_q6_files` reads the A and B GLBs independently under the
+same byte limit. `q6-calibrate A.glb B.glb` reports the SHA-256 of each input,
+the fixed clip identity and sample clock, and results from actual GLB payloads.
+The profile is `Q6_FIXED_RIGID_ATTACHMENT_V1`, exercised by the Rigged Simple
+presentation bundle. Each file uses one scene and embedded BIN with no glTF
+extension declarations. The designated attachment is `part`, the sole child
+of the translation-only scene root `socket`. The scene root `foot` is a marker.
+The unique `Q6_Calibration` clip targets these two roots with dense FLOAT
+LINEAR translation tracks, each keyed at 0, 0.25, 0.50, 0.75 and 1 second.
+Other clips may animate the fixture body. They may not target the three
+calibration nodes. Missing or ambiguous anchors, other clocks, and unsupported
+locked fields are input errors.
+
+- The locked mesh is the attachment's single indexed triangle list. Its digest
+  encodes the vertex and index counts, ordered FLOAT VEC3 POSITION components,
+  and ordered unsigned indices. This preserves winding and index order across
+  unsigned index widths and supported dense BIN layout changes.
+- The locked material is that primitive's assigned textureless metallic-roughness
+  material. Its digest covers effective base color, emissive, metallic and
+  roughness factors, alpha mode, mask cutoff when used, and the double-sided
+  flag. Omitted defaults and explicit defaults are equivalent. Both digests use
+  the G-DET-1 semantic bytes and domain tag.
+- Decoded root and marker coordinates are metres in the same world basis. The
+  fixture's existing retarget rig constants supply the reach and loop checks,
+  with a hip 0.5 m above the socket root. The inclusive stance covers frames 0–2.
+  Each side passes the four retarget checks including the 0.01 m absolute slip
+  limit. B's peak horizontal displacement from its first stance sample must
+  also be at most A's peak using the same nearest-nanometre rounding.
+- Absolute socket placement reuses the face-attachment drift and rotation
+  rules. In addition, the paired part world positions must differ by at most
+  0.0005 m at each key, and the rigid part rotations by at most 0.1 degrees.
+  The socket tracks translate only, so the relative rotation is common to all
+  five samples. Position and rotation use the existing micro-unit rounding.
+
+The locked inventory excludes body geometry, skinning, vertex normals, UVs,
+morphs and texture pixels. Unsupported attributes, texture bindings, sparse
+accessors and extension payloads on locked components are rejected. The report
+covers the authored marker tracks, with engine pose evaluation, production
+SEMANTIC staging and cross-platform floating-point guarantees still NOT_RUN.
+The legacy face-attachment and retarget inputs and reports retain their
+existing contracts.
+
 ## AW-026:A Independent VFX inspection
 
 `checks::inspect_vfx_file` applies `read_bounded` separately to the JSON spec

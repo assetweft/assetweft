@@ -67,7 +67,7 @@
 
 ## #99 视口与 #28 金额精度
 
-- #99 的 [隔离视口](../examples/desktop-viewport/README.md) 使用固定三角网格。macOS Tauri 窗口的 canvas 导出通过比较器，`--wrong-bounds` 被拒后用同一对文件恢复 PASS。本轮 macOS 隔离视口在建立运行目录时阻塞，未取得窗口与新渲染观测，OS screenshot/ICC 为 `NOT_RUN`。Windows/Linux native viewport captures、缩放及独立窗口验收仍为 `NOT_RUN`。
+- #99 的 [隔离视口](../examples/desktop-viewport/README.md) 使用固定三角网格。[历史 macOS 原生窗口证据](https://github.com/assetweft/assetweft/issues/99#issuecomment-7137125661) 在 `33b9658c67242e3eb8ffd6d11984163662a9742b` 同提交取得 E4，覆盖 Retina 2× 原始窗口 PNG、Display P3 ICC 和观察 JSON。固定网格、空输入、畸形输入和快速切换的九项比较器正反对照已从归档复验。W23 取得 canvas 导出；W24 建立运行目录时遇到可移动卷权限提示，原生窗口采集为 `NOT_RUN`。当前基线 `1a04d746bfa2e7f3e1205b599da424a1312ad9b7` 的视口示例及固定素材目录与历史提交一致，当前基线的新原生采集为 `NOT_RUN`。历史截图可读固定两行状态，首屏/加载瞬态和专门长文案用例未采集。[#99 仍开放](https://github.com/assetweft/assetweft/issues/99#issuecomment-7137881756)，Windows/Linux native viewport captures 和其他 OS 缩放仍为 `NOT_RUN`。
 - #28 的 [运行桥测试] 与 [运行桥实现](../crates/assetweft-core/src/execution/runtime_application.rs) → `VERIFIED_OFFLINE`。协议支持 0–18 位，预算上限 9 位；10–18 位保留原观察并报告 UnsupportedScale，超出 i64 上限报告 AmountOverflow。[协议入口](../crates/assetweft-core/src/execution/application.rs) 拒绝 19 位，专门测试断言 InvalidUsage、预留 10、无扣款和无回执。离线桥验证预留保留、拒绝入账及调用边界，真实供应商结算与授权 `NOT_RUN`。
 
 ## 运行时与发布边界

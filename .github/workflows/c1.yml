@@ -25,6 +25,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Release V1 matrix
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p test_release_v1_matrix.py
+
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: |
           set -eu

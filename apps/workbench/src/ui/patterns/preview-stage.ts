@@ -5,6 +5,7 @@ import {
 import type { Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { fetchGlb } from '../../bridge';
 import type { Preview, VersionRow } from '../../types';
 import { errorMessage } from '../../controller';
 import { button, createStatusBadge, el, makeNotice } from '../primitives';
@@ -56,14 +57,13 @@ function useStaticMeshes(root: Object3D) {
   }
 }
 
-function mountModel(host: HTMLElement, model: Object3D) {
+function mountModel(host: HTMLElement, model: Object3D, renderer: WebGLRenderer) {
   useStaticMeshes(model);
   const bounds = new Box3().setFromObject(model);
   if (bounds.isEmpty()) throw new Error('Core did not supply a renderable mesh.');
   const center = bounds.getCenter(new Vector3());
   const radius = Math.max(bounds.getBoundingSphere(new Sphere()).radius, 0.0001);
   const camera = new PerspectiveCamera(38, 1, Math.max(radius / 1000, 0.00001), Math.max(radius * 100, 1));
-  const renderer = new WebGLRenderer({ alpha: true, antialias: true });
   const scene = new Scene();
   const lights = [[3, 5, 4, 2.1], [-4, 2, 2, 0.8], [1, 4, -5, 1.3]];
   for (const [x, y, z, intensity] of lights) {
@@ -105,10 +105,21 @@ function mountModel(host: HTMLElement, model: Object3D) {
     render();
   };
   const observer = new ResizeObserver(resize);
-  observer.observe(viewport);
-  controls.addEventListener('change', render);
-  resize();
-  reset();
+  const detach = () => {
+    observer.disconnect();
+    controls.dispose();
+    scene.remove(model);
+    renderer.renderLists.dispose();
+  };
+  try {
+    observer.observe(viewport);
+    controls.addEventListener('change', render);
+    resize();
+    reset();
+  } catch (error) {
+    detach();
+    throw error;
+  }
 
   return {
     reset,
@@ -123,10 +134,7 @@ function mountModel(host: HTMLElement, model: Object3D) {
       render();
     },
     dispose() {
-      observer.disconnect();
-      controls.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
+      detach();
       disposeModel(model);
     },
   };
@@ -146,8 +154,12 @@ export function previewStage(host: HTMLElement) {
 
   let generation = 0;
   let liveModel: ReturnType<typeof mountModel> | undefined;
+  let renderer: WebGLRenderer | undefined;
+  let transfer: AbortController | undefined;
   const clear = () => {
     generation++;
+    transfer?.abort();
+    transfer = undefined;
     liveModel?.dispose();
     liveModel = undefined;
     surface.classList.remove('image');
@@ -163,6 +175,12 @@ export function previewStage(host: HTMLElement) {
   };
 
   return {
+    dispose() {
+      clear();
+      renderer?.dispose();
+      renderer?.forceContextLoss();
+      renderer = undefined;
+    },
     selection(row: VersionRow | null) {
       clear();
       title.textContent = row?.assetId ?? 'Preview';
@@ -205,6 +223,8 @@ export function previewStage(host: HTMLElement) {
         return;
       }
       message('Decoding static mesh…');
+      const request = new AbortController();
+      transfer = request;
       let model: Object3D | undefined;
       try {
         const manager = new LoadingManager();
@@ -212,13 +232,15 @@ export function previewStage(host: HTMLElement) {
           if (!/^(blob:|data:)/i.test(url)) throw new Error('External GLB resources are unavailable.');
           return url;
         });
-        const bytes = Uint8Array.from(atob(preview.glbBase64), (char) => char.charCodeAt(0));
-        model = (await new GLTFLoader(manager).parseAsync(bytes.buffer, '')).scene;
+        const bytes = await fetchGlb(preview, request.signal);
+        if (gen !== generation) return;
+        model = (await new GLTFLoader(manager).parseAsync(bytes, '')).scene;
         if (gen !== generation) {
           disposeModel(model);
           return;
         }
-        liveModel = mountModel(surface, model);
+        renderer ??= new WebGLRenderer({ alpha: true, antialias: true });
+        liveModel = mountModel(surface, model, renderer);
         const reset = button('Reset view', () => liveModel?.reset());
         const wireframe = button('Wireframe', () => {
           const enabled = wireframe.getAttribute('aria-pressed') !== 'true';
@@ -230,6 +252,8 @@ export function previewStage(host: HTMLElement) {
       } catch (error) {
         if (model && !liveModel) disposeModel(model);
         if (gen === generation) fail(errorMessage(error));
+      } finally {
+        if (transfer === request) transfer = undefined;
       }
     },
   };

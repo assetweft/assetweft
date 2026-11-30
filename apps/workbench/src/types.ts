@@ -52,7 +52,7 @@ export interface Validation {
   source: { class: string; declaredLicense: string | null; verified: boolean };
 }
 export type Preview = { versionId: string } & (
-  | { kind: 'GLB'; byteLength: number; contentHash: string; glbBase64: string; validation: Validation; notice: string }
+  | { kind: 'GLB'; byteLength: number; contentHash: string; ticket: string | null; validation: Validation; notice: string }
   | { kind: 'PNG'; dataUrl: string; previewKind: 'CORE_THUMBNAIL' | 'CAS_RAW'; note: string | null }
   | { kind: 'WAV'; dataUrl: string; byteLength: number }
   | { kind: 'UNAVAILABLE'; availability: Availability; reason: string }

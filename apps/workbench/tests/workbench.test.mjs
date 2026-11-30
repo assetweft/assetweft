@@ -10,13 +10,16 @@ import { build } from 'esbuild';
 const project = fileURLToPath(new URL('../', import.meta.url));
 const { outputFiles } = await build({
   absWorkingDir: project,
-  entryPoints: ['src/controller.ts'],
+  stdin: {
+    contents: "export * from './src/controller.ts'; export { fetchGlb } from './src/bridge.ts';",
+    resolveDir: project,
+  },
   bundle: true,
   write: false,
   format: 'esm',
   platform: 'node',
 });
-const { WorkbenchController, errorMessage } = await import(
+const { WorkbenchController, errorMessage, fetchGlb } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`
 );
 
@@ -99,6 +102,48 @@ test('older detail and GLB IPC replies cannot replace a newer unavailable select
   assert.equal(state.selection.versionId, 'new');
   assert.equal(state.detail.versionId, 'new');
   assert.deepEqual(state.preview, { versionId: 'new', kind: 'UNAVAILABLE' });
+});
+
+test('GLB bridge assembles bounded binary ranges and stops a cancelled transfer', async (t) => {
+  const chunk = 1024 * 1024;
+  const expected = new Uint8Array(chunk + 3).fill(7);
+  expected.set([4, 5, 6], chunk);
+  const preview = { kind: 'GLB', ticket: 'ticket', byteLength: expected.byteLength };
+  const controller = new AbortController();
+  const calls = [];
+  let cancel = false;
+  let wrongRange = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: { convertFileSrc: (ticket, scheme) => `${scheme}://localhost/${ticket}` },
+  };
+  t.after(() => delete globalThis.window);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'assetweft://localhost/ticket');
+    const range = options.headers.Range;
+    calls.push(range);
+    const [, startText, endText] = /^bytes=(\d+)-(\d+)$/.exec(range);
+    const start = Number(startText);
+    const end = Number(endText);
+    if (cancel) controller.abort();
+    return new Response(expected.subarray(start, end + 1), {
+      status: 206,
+      headers: {
+        'Content-Type': 'model/gltf-binary',
+        'Content-Length': String(end - start + 1),
+        'Content-Range': `bytes ${wrongRange ? start + 1 : start}-${end}/${expected.byteLength}`,
+      },
+    });
+  });
+  const bytes = await fetchGlb(preview, controller.signal);
+  assert.deepEqual(new Uint8Array(bytes), expected);
+  assert.deepEqual(calls, [`bytes=0-${chunk - 1}`, `bytes=${chunk}-${chunk + 2}`]);
+  wrongRange = true;
+  await assert.rejects(fetchGlb(preview, controller.signal), /could not be read/);
+  assert.equal(calls.length, 3);
+  wrongRange = false;
+  cancel = true;
+  await assert.rejects(fetchGlb(preview, controller.signal), { name: 'AbortError' });
+  assert.equal(calls.length, 4);
 });
 
 test('feedback refreshes the exact-version history and visible list badges', async () => {

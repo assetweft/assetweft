@@ -751,7 +751,7 @@ pub enum PreviewDto {
         version_id: String,
         byte_length: u64,
         content_hash: String,
-        glb_base64: String,
+        ticket: Option<String>,
         validation: ValidationDto,
         notice: &'static str,
     },
@@ -915,6 +915,7 @@ fn read_bounded(path: &Path) -> Result<(Vec<u8>, String)> {
 #[derive(Default)]
 pub struct WorkbenchService {
     opened: Option<OpenedLibrary>,
+    glb: Option<(String, StoredObject)>,
 }
 
 impl WorkbenchService {
@@ -948,6 +949,7 @@ impl WorkbenchService {
             db_path: db_path.clone(),
             app,
         });
+        self.glb = None;
         Ok(LibrarySessionDto {
             db_path,
             schema_version,
@@ -1044,8 +1046,11 @@ impl WorkbenchService {
     }
 
     pub fn load_preview(&mut self, id: &str) -> Result<PreviewDto> {
+        self.glb = None;
         let opened = self.opened()?;
         let version = opened.version(id)?;
+        let format = version.source_format.to_ascii_uppercase();
+        let is_glb = matches!(format.as_str(), "GLB" | "GLTF_GLB" | ".GLB");
         let version_id = version.version_id.clone();
         let availability = availability(&mut opened.app, id)?;
         let reason = match availability {
@@ -1061,8 +1066,7 @@ impl WorkbenchService {
                 reason,
             });
         }
-        let format = version.source_format.to_ascii_uppercase();
-        if !matches!(format.as_str(), "GLB" | "GLTF_GLB" | ".GLB" | "PNG" | "WAV") {
+        if !is_glb && !matches!(format.as_str(), "PNG" | "WAV") {
             return Ok(PreviewDto::Unsupported {
                 version_id,
                 source_format: version.source_format,
@@ -1072,6 +1076,32 @@ impl WorkbenchService {
         }
         let object = opened.managed(id)?;
         let path = opened.root()?.join("objects").join(&object.content_hash);
+        if is_glb {
+            if !(1..=MAX_BYTES).contains(&object.byte_length) {
+                return Err(ServiceError::input(
+                    "A GLB preview requires 1 byte to 16 MiB",
+                ));
+            }
+            let validation = opened.validate(&path, &version, RoleRequirement::StaticMesh)?;
+            let ticket = if validation.format_status == "PASS" && validation.role.status == "PASS" {
+                let mut nonce = [0; 16];
+                getrandom::fill(&mut nonce)
+                    .map_err(|error| ServiceError::new("INTERNAL", error))?;
+                let ticket: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+                self.glb = Some((ticket.clone(), object.clone()));
+                Some(ticket)
+            } else {
+                None
+            };
+            return Ok(PreviewDto::Glb {
+                version_id,
+                byte_length: object.byte_length,
+                content_hash: object.content_hash,
+                ticket,
+                validation,
+                notice: STATIC_NOTICE,
+            });
+        }
         let (bytes, hash) = read_bounded(&path)?;
         if hash != object.content_hash {
             return Err(ServiceError::new(
@@ -1107,18 +1137,13 @@ impl WorkbenchService {
                     byte_length: object.byte_length,
                 }
             }
-            _ => {
-                let validation = opened.validate(&path, &version, RoleRequirement::StaticMesh)?;
-                PreviewDto::Glb {
-                    version_id,
-                    byte_length: object.byte_length,
-                    content_hash: hash,
-                    glb_base64: STANDARD.encode(bytes),
-                    validation,
-                    notice: STATIC_NOTICE,
-                }
-            }
+            _ => unreachable!("format was restricted to PNG and WAV"),
         })
+    }
+
+    pub(crate) fn glb_source(&self, ticket: &str) -> Option<(&Path, &StoredObject)> {
+        let (issued, object) = self.glb.as_ref()?;
+        (issued == ticket).then_some((self.opened.as_ref()?.root().ok()?, object))
     }
 
     pub fn validate_version(&mut self, id: &str, role: &str) -> Result<ValidationDto> {

@@ -99,6 +99,18 @@ fn invoke(
 ) -> Submission {
     a.submit_executor_local_test_fixture(e, b, r).unwrap()
 }
+
+fn assert_unsettled(a: &Application, b: &Request) {
+    let balance = a.budget_balance(&b.account).unwrap();
+    assert_eq!((balance.reserved, balance.spent), (b.reservation, 0));
+    let intent = a.call_intent(&b.id).unwrap().unwrap();
+    assert_eq!(
+        (&intent.request, intent.state, intent.charge),
+        (b, State::Unknown, None)
+    );
+    assert!(a.call_receipts(&b.id).unwrap().is_empty());
+}
+
 #[test]
 fn once_only_error_unknown_success_panic_and_reopen() {
     for mode in 0..4 {
@@ -236,7 +248,8 @@ fn precision_observations_are_lossless_and_never_settle_implicitly() {
     for decimals in 0..=18 {
         for amount in [None, Some(17), Some(i64::MAX as u64), Some(u64::MAX)] {
             let d = tempfile::tempdir().unwrap();
-            let mut a = setup(&d.path().join("db"));
+            let path = d.path().join("db");
+            let mut a = setup(&path);
             let original = observation(
                 RemoteState::Succeeded,
                 vec![Usage {
@@ -248,7 +261,9 @@ fn precision_observations_are_lossless_and_never_settle_implicitly() {
                     source: "fixture-meter".into(),
                 }],
             );
-            let mut e = Executor::new(fixture(Ok(original.clone())));
+            let f = fixture(Ok(original.clone()));
+            let count = f.count.clone();
+            let mut e = Executor::new(f);
             let (b, r) = request();
             let Submission::Invoked {
                 backend,
@@ -270,20 +285,27 @@ fn precision_observations_are_lossless_and_never_settle_implicitly() {
                     UsageSupport::Exact
                 })
             );
-            assert_eq!(a.budget_balance("a").unwrap().reserved, 10);
-            assert_eq!(a.call_intent(&b.id).unwrap().unwrap().charge, None);
+            assert_eq!(count.get(), 1);
+            assert_unsettled(&a, &b);
             let q = Receipt {
                 id: "q".into(),
                 source: "explicit local receipt".into(),
                 resolution: Resolution::Unresolved,
                 usage: original.usage.clone(),
             };
+            if usage != Some(UsageSupport::Exact) {
+                assert!(a.reconcile_call(&b.id, &q).is_err());
+            }
+            drop(a);
+            let mut a = Application::open_existing(&path).unwrap();
+            assert_unsettled(&a, &b);
+            let retry = invoke(&mut a, &mut e, &b, &r);
+            assert_eq!(count.get(), 1, "decimals={decimals}, amount={amount:?}");
+            assert!(matches!(retry, Submission::NotInvoked));
+            assert_unsettled(&a, &b);
             if usage == Some(UsageSupport::Exact) {
                 a.reconcile_call(&b.id, &q).unwrap();
                 assert_eq!(a.call_receipts(&b.id).unwrap(), vec![q]);
-            } else {
-                assert!(a.reconcile_call(&b.id, &q).is_err());
-                assert!(a.call_receipts(&b.id).unwrap().is_empty());
             }
         }
     }
@@ -616,8 +638,9 @@ mod legacy_variant_import_paths {
 #[test]
 fn decimals_19_rejected_at_protocol_leaving_budget_untouched() {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = setup(&dir.path().join("db"));
-    let mut executor = Executor::new(fixture(Ok(observation(
+    let path = dir.path().join("db");
+    let mut app = setup(&path);
+    let f = fixture(Ok(observation(
         RemoteState::Succeeded,
         vec![Usage {
             unit: Unit::CurrencyMinor {
@@ -627,7 +650,9 @@ fn decimals_19_rejected_at_protocol_leaving_budget_untouched() {
             amount: Some(17),
             source: "fixture-meter".into(),
         }],
-    ))));
+    )));
+    let count = f.count.clone();
+    let mut executor = Executor::new(f);
     let (budget, submit) = request();
     assert!(matches!(
         invoke(&mut app, &mut executor, &budget, &submit),
@@ -637,7 +662,13 @@ fn decimals_19_rejected_at_protocol_leaving_budget_untouched() {
             usage: None,
         }
     ));
-    assert_eq!(app.budget_balance("a").unwrap().reserved, 10);
-    assert_eq!(app.call_intent(&budget.id).unwrap().unwrap().charge, None);
-    assert!(app.call_receipts(&budget.id).unwrap().is_empty());
+    assert_eq!(count.get(), 1);
+    assert_unsettled(&app, &budget);
+    drop(app);
+    let mut app = Application::open_existing(&path).unwrap();
+    assert_unsettled(&app, &budget);
+    let retry = invoke(&mut app, &mut executor, &budget, &submit);
+    assert_eq!(count.get(), 1, "protocol-invalid scale 19");
+    assert!(matches!(retry, Submission::NotInvoked));
+    assert_unsettled(&app, &budget);
 }

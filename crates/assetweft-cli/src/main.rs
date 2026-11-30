@@ -65,6 +65,9 @@ fn grammar() -> Command {
             Arg::new("illustration").long("illustration").value_parser(value_parser!(PathBuf)),
         ))
         .subcommand(Command::new("face-attachment-inspect").arg(file()).arg(spec_file()))
+        .subcommand(Command::new("q6-calibrate")
+            .arg(file().value_name("A.glb"))
+            .arg(Arg::new("candidate").required(true).value_name("B.glb").value_parser(value_parser!(PathBuf))))
         .subcommand(Command::new("cloth-inspect").arg(file()).arg(spec_file()))
         .subcommand(Command::new("static-kit-inspect").arg(file()).arg(spec_file()))
         .subcommand(Command::new("rigged-simple-components").arg(file()).arg(
@@ -524,6 +527,7 @@ fn run() -> (i32, Value) {
                                 | "audio-inspect"
                                 | "audio-connector-inspect"
                                 | "face-attachment-inspect"
+                                | "q6-calibrate"
                                 | "cloth-inspect"
                                 | "vfx-inspect"
                                 | "action-presentation-inspect"
@@ -674,6 +678,7 @@ fn run() -> (i32, Value) {
         "face-attachment-inspect" => {
             assurance::face_attachment_inspect_response(call_id, args, limits)
         }
+        "q6-calibrate" => assurance::q6_calibrate_response(call_id, args, limits),
         "cloth-inspect" => assurance::cloth_inspect_response(call_id, args, limits),
         "static-kit-inspect" => assurance::static_kit_inspect_response(call_id, args, limits),
         "inspect" => assurance::inspect_response(call_id, args, limits),

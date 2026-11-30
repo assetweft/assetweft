@@ -1254,6 +1254,400 @@ fn face_accessor_data<'a>(
     Ok(&bin[view.offset() + offset..view.offset() + end.expect("validated accessor end")])
 }
 
+pub fn compare_q6_files(
+    a: &Path,
+    b: &Path,
+    limits: ValidationLimits,
+) -> Result<super::Q6Report, Box<dyn std::error::Error>> {
+    let read = |path, side| {
+        let bytes = super::read_bounded(path, limits).map_err(|e| format!("{side}: {e}"))?;
+        q6_side(&bytes).map_err(|e| format!("{side}: {e}"))
+    };
+    let (a, _, a_rotation) = read(a, "A")?;
+    let (b, b_transform, _) = read(b, "B")?;
+    let rotation_error = face_rotation_error(b_transform, a_rotation)
+        .ok_or("invalid A/B attachment rotation basis")?;
+    Ok(super::q6_domain::compare(a, b, rotation_error)?)
+}
+
+fn q6_fields(value: &serde_json::Value, allowed: &[&str]) -> Result<(), String> {
+    if value
+        .as_object()
+        .is_some_and(|fields| fields.keys().all(|key| allowed.contains(&key.as_str())))
+    {
+        Ok(())
+    } else {
+        Err(format!("Q6 unsupported fields; expected only {allowed:?}"))
+    }
+}
+
+fn q6_accessor(
+    accessor: &gltf::Accessor<'_>,
+    raw: &serde_json::Value,
+    bin: &[u8],
+    budget: &mut usize,
+) -> Result<(), String> {
+    q6_fields(
+        &raw["accessors"][accessor.index()],
+        &[
+            "bufferView",
+            "byteOffset",
+            "componentType",
+            "count",
+            "type",
+            "name",
+            "min",
+            "max",
+            "normalized",
+        ],
+    )?;
+    let view = accessor.view().ok_or("Q6 requires dense accessors")?;
+    q6_fields(
+        &raw["bufferViews"][view.index()],
+        &[
+            "buffer",
+            "byteOffset",
+            "byteLength",
+            "byteStride",
+            "target",
+            "name",
+        ],
+    )?;
+    let width = accessor.data_type().size();
+    if accessor.normalized()
+        || !accessor.offset().is_multiple_of(width)
+        || !view.offset().is_multiple_of(width)
+        || view
+            .stride()
+            .is_some_and(|stride| !stride.is_multiple_of(width))
+    {
+        return Err("Q6 accessor is normalized or misaligned".into());
+    }
+    check_face_accessor(accessor, bin, budget)
+}
+
+fn q6_lock(
+    mesh: &gltf::Mesh<'_>,
+    raw: &serde_json::Value,
+    bin: &[u8],
+    budget: &mut usize,
+) -> Result<(String, String), String> {
+    use gltf::{
+        Semantic,
+        accessor::{DataType, Dimensions},
+        material::AlphaMode,
+        mesh::Mode,
+    };
+    let mesh_json = &raw["meshes"][mesh.index()];
+    q6_fields(mesh_json, &["name", "primitives"])?;
+    let mut primitives = mesh.primitives();
+    let primitive = primitives
+        .next()
+        .ok_or("Q6 attachment requires a primitive")?;
+    if primitives.next().is_some() || primitive.mode() != Mode::Triangles {
+        return Err("Q6 attachment requires one triangle list".into());
+    }
+    q6_fields(
+        &mesh_json["primitives"][0],
+        &["attributes", "indices", "material", "mode"],
+    )?;
+    q6_fields(&mesh_json["primitives"][0]["attributes"], &["POSITION"])?;
+    let positions = primitive
+        .get(&Semantic::Positions)
+        .ok_or("Q6 requires POSITION")?;
+    let indices = primitive.indices().ok_or("Q6 requires triangle indices")?;
+    if positions.data_type() != DataType::F32
+        || positions.dimensions() != Dimensions::Vec3
+        || indices.dimensions() != Dimensions::Scalar
+        || !matches!(
+            indices.data_type(),
+            DataType::U8 | DataType::U16 | DataType::U32
+        )
+        || !indices.count().is_multiple_of(3)
+    {
+        return Err("Q6 requires FLOAT VEC3 positions and unsigned triangle indices".into());
+    }
+    for accessor in [&positions, &indices] {
+        q6_accessor(accessor, raw, bin, budget)?;
+    }
+    let reader = primitive.reader(|_| Some(bin));
+    let mut geometry = vec![positions.count() as f64, indices.count() as f64];
+    for position in reader.read_positions().ok_or("invalid Q6 POSITION view")? {
+        geometry.extend(position.map(f64::from));
+    }
+    for index in reader
+        .read_indices()
+        .ok_or("invalid Q6 index view")?
+        .into_u32()
+    {
+        if index as usize >= positions.count() {
+            return Err("Q6 triangle index outside POSITION".into());
+        }
+        geometry.push(f64::from(index));
+    }
+
+    let material = primitive.material();
+    let material_json =
+        &raw["materials"][material.index().ok_or("Q6 requires an assigned material")?];
+    q6_fields(
+        material_json,
+        &[
+            "name",
+            "pbrMetallicRoughness",
+            "emissiveFactor",
+            "alphaMode",
+            "alphaCutoff",
+            "doubleSided",
+        ],
+    )?;
+    if let Some(pbr) = material_json.get("pbrMetallicRoughness") {
+        q6_fields(
+            pbr,
+            &["baseColorFactor", "metallicFactor", "roughnessFactor"],
+        )?;
+    }
+    let pbr = material.pbr_metallic_roughness();
+    let alpha = match material.alpha_mode() {
+        AlphaMode::Opaque => 0.0,
+        AlphaMode::Mask => 1.0,
+        AlphaMode::Blend => 2.0,
+    };
+    let mut factors = pbr.base_color_factor().to_vec();
+    factors.extend(material.emissive_factor());
+    factors.extend([pbr.metallic_factor(), pbr.roughness_factor()]);
+    if !factors.iter().all(|value| (0.0..=1.0).contains(value)) {
+        return Err("Q6 material factors must be finite and in [0, 1]".into());
+    }
+    factors.extend([
+        alpha,
+        if alpha == 1.0 {
+            material.alpha_cutoff().unwrap_or(0.5)
+        } else {
+            0.0
+        },
+        f32::from(u8::from(material.double_sided())),
+    ]);
+    let hash = |values: &[f64]| super::semantic_sha256_hex(values).map_err(|e| e.to_string());
+    Ok((
+        hash(&geometry)?,
+        hash(&factors.into_iter().map(f64::from).collect::<Vec<_>>())?,
+    ))
+}
+
+fn q6_track(
+    channel: &gltf::animation::Channel<'_>,
+    raw: &serde_json::Value,
+    bin: &[u8],
+    budget: &mut usize,
+) -> Result<[[f64; 3]; 5], String> {
+    use gltf::{
+        accessor::{DataType, Dimensions},
+        animation::{Interpolation, Property, util::ReadOutputs},
+    };
+    let sampler = channel.sampler();
+    if channel.target().property() != Property::Translation
+        || sampler.interpolation() != Interpolation::Linear
+    {
+        return Err("Q6 requires linear translation tracks".into());
+    }
+    for (accessor, shape) in [
+        (sampler.input(), Dimensions::Scalar),
+        (sampler.output(), Dimensions::Vec3),
+    ] {
+        if accessor.data_type() != DataType::F32
+            || accessor.dimensions() != shape
+            || accessor.count() != super::q6_domain::TIMES.len()
+        {
+            return Err("Q6 sampling requires five paired float keys".into());
+        }
+        q6_accessor(&accessor, raw, bin, budget)?;
+    }
+    let reader = channel.reader(|_| Some(bin));
+    if !reader
+        .read_inputs()
+        .is_some_and(|times| times.eq(super::q6_domain::TIMES))
+    {
+        return Err("Q6 sample times differ from the fixed clip clock".into());
+    }
+    let Some(ReadOutputs::Translations(keys)) = reader.read_outputs() else {
+        return Err("Q6 translation keys could not be read".into());
+    };
+    let mut points = [[0.0; 3]; 5];
+    for (point, key) in points.iter_mut().zip(keys) {
+        for (coordinate, value) in point.iter_mut().zip(key) {
+            *coordinate = super::canonical_f64(f64::from(value)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(points)
+}
+
+fn q6_side(
+    bytes: &[u8],
+) -> Result<
+    (
+        super::q6_domain::Side,
+        super::static_kit_domain::Matrix,
+        [f64; 4],
+    ),
+    String,
+> {
+    use super::{
+        face_attachment_domain::{Attachment, AttachmentPlacement, distance},
+        q6_domain::{CLIP, FOOT, MAX_DRIFT_M, MAX_ROTATION_DEG, STANCE, Side},
+    };
+    use crate::motion::{
+        digest,
+        retarget::{assess_q6_stance, slip_nanometres},
+    };
+
+    let (gltf, required_extensions) = super::gltf_checks::parse_glb(bytes)?;
+    if !required_extensions.is_empty()
+        || gltf.extensions_used().next().is_some()
+        || gltf.buffers().len() != 1
+        || gltf.scenes().len() != 1
+    {
+        return Err("Q6 requires a single-scene, single-buffer GLB without extensions".into());
+    }
+    let bin = gltf.blob.as_deref().ok_or("Q6 requires an embedded BIN")?;
+    let container = gltf::binary::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
+    let raw: serde_json::Value =
+        serde_json::from_slice(&container.json).map_err(|e| e.to_string())?;
+    static_kit_world_transforms(&gltf.document)?;
+    let find = |name| {
+        let mut matches = gltf
+            .nodes()
+            .filter(|node| raw["nodes"][node.index()]["name"].as_str() == Some(name));
+        let node = matches.next().ok_or("missing Q6 fixture node")?;
+        if matches.next().is_some() {
+            return Err("ambiguous Q6 fixture node");
+        }
+        Ok(node)
+    };
+    let (socket, part, foot) = (find("socket")?, find("part")?, find(FOOT)?);
+    let scene = gltf.default_scene().ok_or("Q6 needs a default scene")?;
+    let roots: std::collections::BTreeSet<_> = scene.nodes().map(|node| node.index()).collect();
+    for marker in [&socket, &foot] {
+        q6_fields(
+            &raw["nodes"][marker.index()],
+            &["name", "translation", "children"],
+        )?;
+        if !roots.contains(&marker.index())
+            || gltf
+                .nodes()
+                .any(|node| node.children().any(|child| child.index() == marker.index()))
+        {
+            return Err("Q6 socket and foot must be world-root markers".into());
+        }
+    }
+    q6_fields(
+        &raw["nodes"][part.index()],
+        &["name", "mesh", "rotation", "translation"],
+    )?;
+    if socket
+        .children()
+        .map(|node| node.index())
+        .ne([part.index()])
+        || roots.contains(&part.index())
+        || foot.children().len() != 0
+    {
+        return Err("Q6 part must be the socket's only child and foot a leaf".into());
+    }
+    let mesh = part.mesh().ok_or("Q6 part requires a locked mesh")?;
+    let mut budget = 100_000;
+    let (mesh_sha256, material_sha256) = q6_lock(&mesh, &raw, bin, &mut budget)?;
+    let mut tracks = [None, None];
+    let mut clip_found = false;
+    for animation in gltf.animations() {
+        let clip = &raw["animations"][animation.index()];
+        let calibration = clip["name"].as_str() == Some(CLIP);
+        if calibration {
+            q6_fields(clip, &["name", "channels", "samplers"])?;
+            if std::mem::replace(&mut clip_found, true) || animation.channels().count() != 2 {
+                return Err("Q6 requires one clip with exactly two tracks".into());
+            }
+        }
+        for channel in animation.channels() {
+            let target = channel.target().node().index();
+            let marker = [socket.index(), foot.index()]
+                .iter()
+                .position(|&index| index == target);
+            if calibration {
+                let marker = marker.ok_or("Q6 clip targets must be socket and foot")?;
+                q6_fields(&clip["channels"][channel.index()], &["sampler", "target"])?;
+                q6_fields(
+                    &clip["channels"][channel.index()]["target"],
+                    &["node", "path"],
+                )?;
+                q6_fields(
+                    &clip["samplers"][channel.sampler().index()],
+                    &["input", "output", "interpolation"],
+                )?;
+                if tracks[marker]
+                    .replace(q6_track(&channel, &raw, bin, &mut budget)?)
+                    .is_some()
+                {
+                    return Err("duplicate Q6 marker track".into());
+                }
+            } else if marker.is_some() || target == part.index() {
+                return Err("another clip targets Q6 fixture nodes".into());
+            }
+        }
+    }
+    let [Some(socket_world_m), Some(foot_world_m)] = tracks else {
+        return Err("missing Q6 calibration clip or marker tracks".into());
+    };
+    let (offset, rotation, _) = part.transform().decomposed();
+    let offset = offset.map(f64::from);
+    let rotation = rotation.map(f64::from);
+    if (rotation.iter().map(|value| value * value).sum::<f64>() - 1.0).abs() > 1e-6 {
+        return Err("Q6 part rotation must be a unit quaternion".into());
+    }
+    let transform = part
+        .transform()
+        .matrix()
+        .map(|column| column.map(f64::from));
+    let attachment_world_m =
+        socket_world_m.map(|root| std::array::from_fn(|i| root[i] + offset[i]));
+    let local = Attachment::q6(MAX_DRIFT_M, MAX_ROTATION_DEG);
+    let attachment = local.inspect(Some(AttachmentPlacement {
+        socket_offset_m: offset,
+        world_drift_m: attachment_world_m
+            .into_iter()
+            .zip(socket_world_m)
+            .map(|(position, root)| distance(position, root))
+            .fold(0.0, f64::max),
+        rigid: true,
+        rotation_error_deg: local
+            .expected_rotation()
+            .and_then(|expected| face_rotation_error(transform, expected)),
+    }))?;
+    let glb_sha256 = digest(bytes);
+    let retarget = assess_q6_stance(
+        glb_sha256.clone(),
+        FOOT,
+        STANCE,
+        socket_world_m,
+        foot_world_m,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((
+        Side {
+            glb_sha256,
+            mesh_sha256,
+            material_sha256,
+            socket_world_m,
+            foot_world_m,
+            attachment_world_m,
+            attachment,
+            retarget_failed_stage: retarget.failed_stage,
+            max_contact_slip_m: retarget.max_contact_slip_m,
+            max_contact_slip_nm: retarget.max_contact_slip_m.map(slip_nanometres),
+        },
+        transform,
+        rotation,
+    ))
+}
+
 #[derive(Debug)]
 pub struct ClothInputError {
     pub field: &'static str,

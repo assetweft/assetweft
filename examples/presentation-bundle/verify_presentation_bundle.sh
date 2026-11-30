@@ -19,10 +19,18 @@ expect() {
     code=0
     reply=$("$BIN" --max-bytes 16777216 "$@") || code=$?
     printf '%s' "$reply" | node -e '
-const [actual, expected, status, predicate] = process.argv.slice(1);
+const [actual, expected, status, predicate, ...args] = process.argv.slice(1);
 const raw = require("fs").readFileSync(0, "utf8");
 const v = JSON.parse(raw);
 const r = v.results;
+const boundPair = () => {
+    const { createHash } = require("crypto");
+    const { readFileSync } = require("fs");
+    const hashes = args.slice(1).map(path => createHash("sha256").update(readFileSync(path)).digest("hex"));
+    return r.a.glb_sha256 === hashes[0] && r.b.glb_sha256 === hashes[1] && hashes[0] !== hashes[1];
+};
+const onlyViolation = (code) => boundPair() && r.violations.join(",") === code &&
+    r.a.retarget_failed_stage === null && r.b.retarget_failed_stage === null;
 const CHECKS = {
     retarget_pass: () => r.stages.length === 4 && r.stages.every(s => s.status === "PASS"),
     interaction_pass: () => r.visual_engine_status === "NOT_RUN",
@@ -41,12 +49,43 @@ const CHECKS = {
     q6_rot_fail: () => r.attachment_results[0].world_drift_m === 0.0005 &&
         r.attachment_results[0].rotation_error_deg === 0.25 &&
         r.attachment_results[0].violation === "attachment exceeds maximum rotation error",
+    q6_encoding_pass: () => boundPair() && r.mesh_equal && r.material_equal &&
+        r.slip_delta_nm === 0 && r.a.attachment_world_m.flat().join() === r.b.attachment_world_m.flat().join(),
+    q6_ab_pass: () => boundPair() && r.mesh_equal && r.material_equal && r.slip_delta_nm === -1000000 &&
+        r.a.max_contact_slip_nm === 5000000 && r.b.max_contact_slip_nm === 4000000 &&
+        r.world_drift_m.join() === "0,0,0.0005,0,0" && r.rotation_error_deg === 0.05 &&
+        r.clip_name === "Q6_Calibration" && r.sample_times_s.join() === "0,0.25,0.5,0.75,1" &&
+        r.foot_marker === "foot" && r.stance_frames.join() === "0,2",
+    q6_mesh_fail: () => onlyViolation("MeshChanged") && !r.mesh_equal && r.material_equal,
+    q6_topology_fail: () => onlyViolation("MeshChanged") && !r.mesh_equal && r.material_equal,
+    q6_material_fail: () => onlyViolation("MaterialChanged") && r.mesh_equal && !r.material_equal,
+    q6_slip_fail: () => onlyViolation("FootSlipWorsened") && r.mesh_equal && r.material_equal &&
+        r.b.max_contact_slip_nm === 6000000 && r.slip_delta_nm === 1000000 &&
+        r.b.max_contact_slip_m < 0.01,
+    q6_world_fail: () => onlyViolation("WorldDriftExceeded") && r.world_drift_m[2] === 0.0006 &&
+        r.b.attachment.world_drift_m === 0,
+    q6_rotation_fail: () => onlyViolation("RotationExceeded") && r.rotation_error_deg === 0.15 &&
+        r.a.attachment.status === "PASS" && r.b.attachment.status === "PASS",
+    q6_clock_fail: () => r === null && v.errors[0].message.includes("sample times differ"),
+    q6_clip_fail: () => r === null && v.errors[0].message.includes("another clip targets"),
+    q6_unsupported: () => r === null && v.errors[0].message.includes("unsupported fields"),
 };
 if (raw.includes("\n") || actual !== expected || v.schema_version !== 1 || v.status !== status ||
     !Array.isArray(v.errors) || !Object.hasOwn(CHECKS, predicate) || !CHECKS[predicate]()) {
     console.error(JSON.stringify({expected, status, predicate, actual, receipt: v}));
     process.exit(1);
-}' "$code" "$wanted_code" "$wanted_status" "$predicate"
+}
+if (predicate === "q6_ab_pass") {
+    process.stdout.write(JSON.stringify({
+        profile: r.profile, clip_name: r.clip_name, sample_times_s: r.sample_times_s,
+        foot_marker: r.foot_marker, stance_frames: r.stance_frames,
+        a_sha256: r.a.glb_sha256, b_sha256: r.b.glb_sha256,
+        mesh_sha256: r.a.mesh_sha256, material_sha256: r.a.material_sha256,
+        a_slip_nm: r.a.max_contact_slip_nm, b_slip_nm: r.b.max_contact_slip_nm,
+        world_drift_m: r.world_drift_m, rotation_error_deg: r.rotation_error_deg
+    }));
+}
+' "$code" "$wanted_code" "$wanted_status" "$predicate" "$@"
 }
 
 RIG=$ROOT/examples/rigged-simple/RiggedSimple.glb
@@ -124,6 +163,76 @@ for variant in ("over-drift.glb", "over-rotation.glb"):
     if before != attachment_sha(tmp / variant):
         raise SystemExit("locked attachment mesh changed")
 (tmp / "mesh.sha256").write_text(before, encoding="ascii")
+
+def q6(name, *, encoded=False, slip=0.005, socket_shift=0, degrees=0,
+       vertex=0, topology=False, metal=None, times=(0, .25, .5, .75, 1),
+       clip_name="Q6_Calibration", unsupported=False):
+    fixture = copy.deepcopy(doc)
+    data = bytearray(chunks[8:])
+
+    def accessor(rows, fmt, component, kind):
+        data.extend(b"\0" * (-len(data) % 4))
+        start = len(data)
+        for row in rows:
+            data.extend(struct.pack("<" + fmt, *row))
+        view = len(fixture["bufferViews"])
+        fixture["bufferViews"].append(
+            {"buffer": 0, "byteOffset": start, "byteLength": len(data) - start})
+        index = len(fixture["accessors"])
+        fixture["accessors"].append(
+            {"bufferView": view, "componentType": component, "count": len(rows), "type": kind,
+             "min": list(map(min, zip(*rows))), "max": list(map(max, zip(*rows)))})
+        return index
+
+    positions = accessor([(-0.0 if encoded else 0.0, 0, 0), (0.1 + vertex, 0, 0), (0, 0.1, 0)],
+                         "3f", 5126, "VEC3")
+    order = [0, 2, 1] if topology else [0, 1, 2]
+    indices = accessor([[i] for i in order], "I" if encoded else "H",
+                       5125 if encoded else 5123, "SCALAR")
+    colors = {"baseColorFactor": [1, 1, 1, 1], "roughnessFactor": 1, "metallicFactor": 1} if encoded else {}
+    if metal is not None:
+        colors["metallicFactor"] = metal
+    material = {"pbrMetallicRoughness": colors, "emissiveFactor": [0, 0, 0],
+                "doubleSided": False, "alphaMode": "OPAQUE"} if encoded else {"pbrMetallicRoughness": colors}
+    if unsupported:
+        material["extras"] = {"unsupported": True}
+    material_index = len(fixture["materials"])
+    fixture["materials"].append(material)
+    part_node = fixture["nodes"][body + 3]
+    part_node.update(mesh=len(fixture["meshes"]), translation=[0, 0, 0], rotation=rotation_z(degrees))
+    fixture["meshes"].append({"primitives": [
+        {"attributes": {"POSITION": positions}, "indices": indices, "material": material_index}]})
+    if encoded:
+        fixture["meshes"][-1]["primitives"][0]["mode"] = 4
+    foot = len(fixture["nodes"])
+    fixture["nodes"].append({"name": "foot"})
+    fixture["scenes"][0]["nodes"].append(foot)
+    clock = accessor([[t] for t in times], "f", 5126, "SCALAR")
+    sockets = accessor([(0, 0, 0), (0, 0, 0.01), (socket_shift, 0, 0.02),
+                        (0, 0, 0.03), (0, 0, 0)], "3f", 5126, "VEC3")
+    feet = accessor([(0, 0, 0), (slip / 2, 0, 0), (0, 0, slip),
+                     (0, 0.08, 0), (0, 0, 0)], "3f", 5126, "VEC3")
+    fixture["animations"].append({"name": clip_name, "channels": [
+        {"sampler": i, "target": {"node": index, "path": "translation"}}
+        for i, index in enumerate([body + 2, foot])],
+        "samplers": [{"input": clock, "output": i} for i in [sockets, feet]]})
+    fixture["buffers"][0]["byteLength"] = len(data)
+    data.extend(b"\0" * (-len(data) % 4))
+    glb(name, fixture, struct.pack("<I4s", len(data), b"BIN\0") + data)
+
+q6("q6-a")
+q6("q6-encoding", encoded=True)
+q6("q6-b", encoded=True, slip=0.004, socket_shift=0.0005, degrees=0.05)
+q6("q6-mesh", encoded=True, vertex=0.001)
+q6("q6-topology", encoded=True, topology=True)
+q6("q6-material", encoded=True, metal=0.8)
+q6("q6-slip", encoded=True, slip=0.006)
+q6("q6-world", encoded=True, socket_shift=0.0006)
+q6("q6-rot-a", degrees=-0.075)
+q6("q6-rot-b", encoded=True, degrees=0.075)
+q6("q6-clock", times=(0, .25, .51, .75, 1))
+q6("q6-clip", clip_name="Different_Clip")
+q6("q6-unsupported", encoded=True, unsupported=True)
 
 def rig_spec(height, upper, lower):
     return {"height_m": height, "limbs": [{"name": "foot", "upper_len_m": upper,
@@ -245,6 +354,17 @@ expect 1 FAIL q6_drift_fail \
     face-attachment-inspect "$TMP/over-drift.glb" --spec "$TMP/face.json"
 expect 1 FAIL q6_rot_fail \
     face-attachment-inspect "$TMP/over-rotation.glb" --spec "$TMP/face.json"
+expect 0 PASS q6_encoding_pass q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-encoding.glb"
+calibration=$(expect 0 PASS q6_ab_pass q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-b.glb")
+expect 1 FAIL q6_mesh_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-mesh.glb"
+expect 1 FAIL q6_topology_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-topology.glb"
+expect 1 FAIL q6_material_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-material.glb"
+expect 1 FAIL q6_slip_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-slip.glb"
+expect 1 FAIL q6_world_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-world.glb"
+expect 1 FAIL q6_rotation_fail q6-calibrate "$TMP/q6-rot-a.glb" "$TMP/q6-rot-b.glb"
+expect 2 INVALID_INPUT q6_clock_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-clock.glb"
+expect 2 INVALID_INPUT q6_clip_fail q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-clip.glb"
+expect 2 INVALID_INPUT q6_unsupported q6-calibrate "$TMP/q6-a.glb" "$TMP/q6-unsupported.glb"
 expect 0 PASS cloth_pass \
     cloth-inspect "$TMP/bundle.glb" --spec "$TMP/cloth.json"
 expect 0 PASS vfx_pass \
@@ -262,4 +382,4 @@ done
 expect 1 FAIL engine_texture_fail \
     engine-contract-check "$TMP/engine-srgb.json"
 
-printf '{"status":"PASS","checks":{"combat_clips":5,"interactions":1,"rigid_attachments":1,"garments":2,"vfx":1,"action_presentations":1,"audio_tracks":2,"engine_contracts":3,"negative_controls":5},"q6":{"max_drift_m":0.0005,"pass_world_drift_m":0.0005,"rejected_world_drift_m":0.0006,"max_rotation_error_deg":0.1,"pass_rotation_error_deg":0.05,"rejected_rotation_error_deg":0.25,"locked_mesh_sha256":"%s"},"not_run":{"live_unity_editor_render":"NOT_RUN","live_unreal_editor_render":"NOT_RUN","live_godot_editor_render":"NOT_RUN","independent_ta_review_status":"NOT_RUN","optional_bgm_generation":"NOT_RUN","asr_tts_playback":"NOT_RUN"}}\n' "$(cat "$TMP/mesh.sha256")"
+printf '{"status":"PASS","checks":{"combat_clips":5,"interactions":1,"rigid_attachments":1,"garments":2,"vfx":1,"action_presentations":1,"audio_tracks":2,"engine_contracts":3,"negative_controls":5},"q6":{"max_drift_m":0.0005,"pass_world_drift_m":0.0005,"rejected_world_drift_m":0.0006,"max_rotation_error_deg":0.1,"pass_rotation_error_deg":0.05,"rejected_rotation_error_deg":0.25,"locked_mesh_sha256":"%s"},"q6_calibration_ab":%s,"not_run":{"live_unity_editor_render":"NOT_RUN","live_unreal_editor_render":"NOT_RUN","live_godot_editor_render":"NOT_RUN","independent_ta_review_status":"NOT_RUN","optional_bgm_generation":"NOT_RUN","asr_tts_playback":"NOT_RUN"}}\n' "$(cat "$TMP/mesh.sha256")" "$calibration"

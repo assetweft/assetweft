@@ -126,6 +126,18 @@ pub struct AttachmentResult {
 }
 
 impl Attachment {
+    pub(super) fn q6(max_drift_m: f64, max_rotation_error_deg: f64) -> Self {
+        Self {
+            socket_node: "socket".into(),
+            attachment_node: "part".into(),
+            expected_offset_m: [0.0; 3],
+            max_drift_m,
+            lock_mode: "SEMANTIC".into(),
+            expected_rotation_xyzw: None,
+            max_rotation_error_deg: Some(max_rotation_error_deg),
+        }
+    }
+
     pub fn expected_rotation(&self) -> Option<[f64; 4]> {
         self.expected_rotation_xyzw
             .or_else(|| self.max_rotation_error_deg.map(|_| [0.0, 0.0, 0.0, 1.0]))

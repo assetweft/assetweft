@@ -64,7 +64,7 @@ pub struct Report {
     pub failed_stage: Option<&'static str>,
     stages: Vec<Stage>,
     max_reach_utilization: Option<f64>,
-    max_contact_slip_m: Option<f64>,
+    pub(crate) max_contact_slip_m: Option<f64>,
     max_loop_error_m: Option<f64>,
     visual_engine_status: &'static str,
 }
@@ -243,7 +243,6 @@ impl Pipeline<'_> {
     }
 
     fn contact_slip(&self, report: &mut Report) -> Result<(), Failure> {
-        const NANOMETRES_PER_METRE: f64 = 1_000_000_000.0;
         let contact = &self.spec.contact;
         let marker = contact.foot_marker.as_str();
         let [start, end] = contact.stance_frames;
@@ -260,9 +259,9 @@ impl Pipeline<'_> {
             let (a, c) = *origin.get_or_insert((x, z));
             let slip = (x - a).hypot(z - c);
             measure(&mut report.max_contact_slip_m, slip);
-            let nanometres = slip * NANOMETRES_PER_METRE;
+            let nanometres = slip * 1_000_000_000.0;
             let exceeds_limit = if nanometres.is_finite() {
-                nanometres.round_ties_even() > contact.max_slip_m * NANOMETRES_PER_METRE
+                slip_nanometres(slip) > contact.max_slip_m * 1_000_000_000.0
             } else {
                 slip > contact.max_slip_m
             };
@@ -312,7 +311,62 @@ impl Pipeline<'_> {
 
 pub fn assess(path: &Path, limits: ValidationLimits) -> Result<Report, Box<dyn Error>> {
     let bytes = read_bounded(path, limits)?;
-    let mut spec: Spec = serde_json::from_slice(&bytes)?;
+    assess_samples(serde_json::from_slice(&bytes)?, digest(&bytes))
+}
+
+pub(crate) fn slip_nanometres(slip_m: f64) -> f64 {
+    (slip_m * 1_000_000_000.0).round_ties_even()
+}
+
+pub(crate) fn assess_q6_stance(
+    input_sha256: String,
+    foot_marker: &str,
+    stance_frames: [usize; 2],
+    roots: [[f64; 3]; 5],
+    feet: [[f64; 3]; 5],
+) -> Result<Report, Box<dyn Error>> {
+    let rig = |height_m, upper_len_m, lower_len_m| Rig {
+        height_m,
+        limbs: vec![LimbSpec {
+            name: foot_marker.into(),
+            upper_len_m,
+            lower_len_m,
+            max_extension_ratio: 0.9,
+        }],
+    };
+    let frames = roots
+        .into_iter()
+        .zip(feet)
+        .enumerate()
+        .map(|(index, (root_pos, foot))| RetargetFrame {
+            root_pos,
+            targets: vec![LimbTarget {
+                limb: foot_marker.into(),
+                hip_pos: [root_pos[0], root_pos[1] + 0.5, root_pos[2]],
+                end_effector_pos: foot,
+                foot_contact_pos: (stance_frames[0]..=stance_frames[1])
+                    .contains(&index)
+                    .then_some(foot),
+            }],
+        })
+        .collect();
+    assess_samples(
+        Spec {
+            source_rig: rig(1.75, 0.5, 0.4),
+            target_rig: rig(1.4, 0.4, 0.35),
+            contact: Contact {
+                foot_marker: foot_marker.into(),
+                stance_frames,
+                max_slip_m: 0.01,
+                loop_tolerance_m: 0.02,
+            },
+            frames,
+        },
+        input_sha256,
+    )
+}
+
+fn assess_samples(mut spec: Spec, input_sha256: String) -> Result<Report, Box<dyn Error>> {
     spec.validate_samples()?;
     let pipeline = Pipeline {
         source: spec.source_rig.index()?,
@@ -320,7 +374,7 @@ pub fn assess(path: &Path, limits: ValidationLimits) -> Result<Report, Box<dyn E
         spec: &spec,
     };
     let mut report = Report {
-        input_sha256: digest(&bytes),
+        input_sha256,
         scale_ratio: None,
         failed_stage: None,
         stages: Vec::new(),

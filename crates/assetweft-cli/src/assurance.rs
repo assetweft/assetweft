@@ -625,6 +625,43 @@ pub(super) fn face_attachment_inspect_response(
     }
 }
 
+pub(super) fn q6_calibrate_response(
+    call_id: Option<&String>,
+    args: &ArgMatches,
+    limits: val::ValidationLimits,
+) -> (i32, Value) {
+    let command = "q6-calibrate";
+    let path = |name| args.get_one::<PathBuf>(name).expect("required");
+    match val::checks::compare_q6_files(path("file"), path("candidate"), limits) {
+        Ok(report) => {
+            let errors: Vec<_> = report
+                .violations
+                .iter()
+                .map(|code| error(command, code, code))
+                .collect();
+            let (code, status) = if errors.is_empty() {
+                (0, "PASS")
+            } else {
+                (1, "FAIL")
+            };
+            (
+                code,
+                envelope(command, call_id, status, json!(errors), json!(report)),
+            )
+        }
+        Err(err) => (
+            2,
+            envelope(
+                command,
+                call_id,
+                "INVALID_INPUT",
+                json!([error(command, "INVALID_INPUT", err)]),
+                Value::Null,
+            ),
+        ),
+    }
+}
+
 pub(super) fn cloth_inspect_response(
     call_id: Option<&String>,
     args: &ArgMatches,

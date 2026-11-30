@@ -57,7 +57,7 @@
 | 项 | 当前检查与剩余边界 |
 | --- | --- |
 | 1. G-DET-1 / DeterminismPolicy | [规范化实现](../crates/assetweft-core/src/assurance/determinism_domain.rs) 与 [确定性测试](../crates/assetweft-core/tests/determinism.rs) → `VERIFIED_OFFLINE`，覆盖负零、非有限数、1e-6 ties-even、四元数半球和样本哈希。全链路 SEMANTIC 执行及禁 FMA/libm 跨平台保证 `NOT_RUN`。 |
-| 2. Q6 | [表现包] 的 BYTE 锁挂点对照 0.5 mm PASS、0.6 mm FAIL，同一网格摘要下，socket 局部旋转误差限值 0.1°（0.05° PASS、0.25° FAIL）→ `VERIFIED_OFFLINE`。完整 Mesh/Material 语义锁与同一 Q6 A/B 脚滑不恶化 `NOT_RUN`。 |
+| 2. Q6 | [表现包] 的原 BYTE 挂点对照与 `q6-calibrate` 固定附件 profile → `VERIFIED_OFFLINE`。读取两侧 GLB 的顶点／索引及无纹理材质参数，通过语义零差、同一 stance 的脚滑不恶化、五个关键帧世界漂移 ≤0.5 mm、旋转 ≤0.1°。通用 glTF 语义锁、生产 staging、跨平台保证和引擎姿态验证为 `NOT_RUN`。 |
 | 3. EngineTransformContract | `engine-contract-check` 与 [引擎测试] → `VERIFIED_OFFLINE`。校验 glTF 到三引擎的轴/单位变换、Unity/Unreal 手性与绕序、逆绑定矩阵共轭、ORM/MetallicSmoothness 与线性数据纹理，真实编辑器结果 `NOT_RUN`。 |
 | 4. Q1/E08/E11 | `audio-connector-inspect` 与 [许可测试](../crates/assetweft-core/tests/audio_connector.rs) → `VERIFIED_OFFLINE`，区分代码、权重、数据集、ToS 与各轨来源，RW20 P2 覆盖 SPDX 与非 SPDX GPL/AGPL 拼写、子进程隔离和全部轨道文本字段中的 Autodesk FBX SDK 标记。Apache-2.0 OR MIT 双许可发版、闭源 Autodesk FBX SDK 排除的完整发布审计、生产 CAS 去重后溯源与实际供应商权利核验 `NOT_RUN`。 |
 | 5. HY4-P0-02 | [隔离前端](../examples/desktop-viewport/src/main.ts) 与 [Tauri 命令](../examples/desktop-viewport/src-tauri/src/main.rs) 使用 ArrayBuffer / raw IPC Response，复用单渲染器并释放几何、材质和渲染器。Workbench [预览组件](../apps/workbench/src/ui/patterns/preview-stage.ts) 遍历释放纹理、材质、几何与渲染器，GLB 仍经 [桥](../apps/workbench/src/bridge.ts) 的 JSON Base64 并解码为字节。静态检查 `VERIFIED_OFFLINE`；异步 URI + Range、大资产流式传输、Workbench 二进制 IPC 与显存压力验收 `NOT_RUN`。 |

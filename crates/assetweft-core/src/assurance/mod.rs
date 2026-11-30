@@ -14,6 +14,7 @@ mod face_attachment_domain;
 pub(crate) mod file_input;
 pub(crate) mod gltf_checks;
 mod ports;
+mod q6_domain;
 
 pub use action_presentation_domain::{ActionPresentationReport, ActionPresentationViolation};
 pub use audio_connector_domain::{AudioConnectorReport, AudioProvenance, Linkage, TrackLicensing};
@@ -25,6 +26,7 @@ pub use engine_contract_domain::{
 };
 pub use face_attachment_domain::{AttachmentResult, FaceAttachmentReport};
 pub use file_input::{ValidationError, read_bounded};
+pub use q6_domain::Q6Report;
 
 pub use determinism_domain::{
     DeterminismError, QUANTIZATION_SCALE_1E6, canonical_f32, canonical_f64, canonical_matrix_4x4,

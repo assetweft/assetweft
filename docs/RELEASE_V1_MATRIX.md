@@ -68,7 +68,7 @@
 ## #99 视口与 #28 金额精度
 
 - #99 的 [隔离视口](../examples/desktop-viewport/README.md) 使用固定三角网格。macOS Tauri 窗口的 canvas 导出通过比较器，`--wrong-bounds` 被拒后用同一对文件恢复 PASS。本轮 macOS 隔离视口在建立运行目录时阻塞，未取得窗口与新渲染观测，OS screenshot/ICC 为 `NOT_RUN`。Windows/Linux native viewport captures、缩放及独立窗口验收仍为 `NOT_RUN`。
-- #28 的 [运行桥测试] 与 [运行桥实现](../crates/assetweft-core/src/execution/runtime_application.rs) → `VERIFIED_OFFLINE`。协议支持 0–18 位，预算上限 9 位；10–18 位保留原观察并报告 UnsupportedScale，超出 i64 上限报告 AmountOverflow。[协议入口](../crates/assetweft-core/src/execution/application.rs) 拒绝 19 位，专门测试断言 InvalidUsage、预留 10、无扣款和无回执。离线桥验证预留保留、拒绝入账及调用边界，真实供应商结算与授权 `NOT_RUN`。
+- #28 的 [运行桥测试] 与 [运行桥实现](../crates/assetweft-core/src/execution/runtime_application.rs) → `VERIFIED_OFFLINE`。协议支持 0–18 位，预算上限 9 位。10–18 位保留原观察并报告 UnsupportedScale，预算支持的位数中超出 i64 上限的金额报告 AmountOverflow。[协议入口](../crates/assetweft-core/src/execution/application.rs) 对 19 位返回 InvalidUsage。重开 SQLite 后重试同一调用，测试夹具的提交总数仍为 1，预留仍为 10，扣款与回执均为空。#28 保持开放，真实供应商结算与授权 `NOT_RUN`。
 
 ## 运行时与发布边界
 

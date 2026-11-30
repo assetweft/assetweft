@@ -612,3 +612,32 @@ mod legacy_variant_import_paths {
         assert_eq!(free_count.get(), 1);
     }
 }
+
+#[test]
+fn decimals_19_rejected_at_protocol_leaving_budget_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = setup(&dir.path().join("db"));
+    let mut executor = Executor::new(fixture(Ok(observation(
+        RemoteState::Succeeded,
+        vec![Usage {
+            unit: Unit::CurrencyMinor {
+                currency: "USD".into(),
+                decimals: 19,
+            },
+            amount: Some(17),
+            source: "fixture-meter".into(),
+        }],
+    ))));
+    let (budget, submit) = request();
+    assert!(matches!(
+        invoke(&mut app, &mut executor, &budget, &submit),
+        Submission::Invoked {
+            backend: Err(Error::InvalidUsage),
+            recording: Ok(()),
+            usage: None,
+        }
+    ));
+    assert_eq!(app.budget_balance("a").unwrap().reserved, 10);
+    assert_eq!(app.call_intent(&budget.id).unwrap().unwrap().charge, None);
+    assert!(app.call_receipts(&budget.id).unwrap().is_empty());
+}

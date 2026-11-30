@@ -23,8 +23,27 @@ const [actual, expected, status, predicate] = process.argv.slice(1);
 const raw = require("fs").readFileSync(0, "utf8");
 const v = JSON.parse(raw);
 const r = v.results;
+const CHECKS = {
+    retarget_pass: () => r.stages.length === 4 && r.stages.every(s => s.status === "PASS"),
+    interaction_pass: () => r.visual_engine_status === "NOT_RUN",
+    q6_drift_fail: () => r.attachment_results[0].world_drift_m === 0.0006 &&
+        r.attachment_results[0].violation === "attachment exceeds maximum drift",
+    cloth_pass: () => r.garments.length === 2 && r.visual_engine_status === "NOT_RUN",
+    vfx_pass: () => r.flipbook_facts.transparent_pixel_count === 1 && r.visual_engine_status === "NOT_RUN",
+    action_pass: () => r.engine_playback_status === "NOT_RUN",
+    action_cleanup_fail: () => v.errors.some(e => e.code === "UncleanCancelCleanup"),
+    audio_pass: () => r.bgm_status === "NOT_RUN" && !r.bgm_generated && r.provenance_entries.length === 2,
+    audio_license_fail: () => r.violations.includes("CopyleftInProcessViolation"),
+    engine_pass: () => r.engine_editor_runtime_status === "NOT_RUN" && !r.headless_import_is_render_pass,
+    engine_texture_fail: () => v.errors.some(e => e.code === "DataTextureSrgbViolation"),
+    q6_pass: () => r.attachment_results[0].world_drift_m === 0.0005 && r.attachment_results[0].lock_mode === "BYTE" &&
+        r.attachment_results[0].rotation_error_deg === 0.05 && r.attachment_results[0].max_rotation_error_deg === 0.1,
+    q6_rot_fail: () => r.attachment_results[0].world_drift_m === 0.0005 &&
+        r.attachment_results[0].rotation_error_deg === 0.25 &&
+        r.attachment_results[0].violation === "attachment exceeds maximum rotation error",
+};
 if (raw.includes("\n") || actual !== expected || v.schema_version !== 1 || v.status !== status ||
-    !Array.isArray(v.errors) || !eval(predicate)) {
+    !Array.isArray(v.errors) || !Object.hasOwn(CHECKS, predicate) || !CHECKS[predicate]()) {
     console.error(JSON.stringify({expected, status, predicate, actual, receipt: v}));
     process.exit(1);
 }' "$code" "$wanted_code" "$wanted_status" "$predicate"
@@ -35,6 +54,7 @@ python3 - "$TMP" "$RIG" <<'PY'
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import struct
 import sys
@@ -66,13 +86,24 @@ doc["nodes"].extend([{"name": "body", "mesh": 1}, {"name": "buckle", "mesh": 1},
                      {"name": "socket", "children": [body + 3]},
                      {"name": "part", "mesh": 1, "translation": [0.0005, 0, 0]}])
 doc["scenes"][0]["nodes"].extend([body, body + 1, body + 2])
+part = doc["nodes"][body + 3]
+
+def rotation_z(degrees):
+    half = math.radians(degrees) / 2
+    return [0, 0, math.sin(half), math.cos(half)]
+
+part["rotation"] = rotation_z(0.05)
 glb("bundle", doc, chunks)
+part["rotation"] = rotation_z(0.25)
+glb("over-rotation", doc, chunks)
+part["rotation"] = rotation_z(0.05)
 doc["nodes"][body + 3]["translation"][0] = 0.0006
 glb("over-drift", doc, chunks)
 spec("face", {"face_mode": "not-applicable", "expected_expressions": [],
               "rigid_attachments": [{"socket_node": "socket", "attachment_node": "part",
                                      "expected_offset_m": [0, 0, 0],
-                                     "max_drift_m": 0.0005, "lock_mode": "BYTE"}]})
+                                     "max_drift_m": 0.0005, "max_rotation_error_deg": 0.1,
+                                     "lock_mode": "BYTE"}]})
 
 # Read both output meshes back. Bind the attachment primitive, accessor and
 # referenced buffer bytes, excluding the intentionally varied node transform.
@@ -88,9 +119,10 @@ def attachment_sha(path):
     metadata = json.dumps([mesh, accessor, view], sort_keys=True).encode()
     return hashlib.sha256(metadata + raw[start:start + view["byteLength"]]).hexdigest()
 
-before, after = (attachment_sha(tmp / name) for name in ("bundle.glb", "over-drift.glb"))
-if before != after:
-    raise SystemExit("locked attachment mesh changed")
+before = attachment_sha(tmp / "bundle.glb")
+for variant in ("over-drift.glb", "over-rotation.glb"):
+    if before != attachment_sha(tmp / variant):
+        raise SystemExit("locked attachment mesh changed")
 (tmp / "mesh.sha256").write_text(before, encoding="ascii")
 
 def rig_spec(height, upper, lower):
@@ -203,30 +235,31 @@ for engine, adapter, units, position, ibm in (
 PY
 
 for clip in idle attack skill hit_react death; do
-    expect 0 PASS 'r.stages.length === 4 && r.stages.every(s => s.status === "PASS")' \
+    expect 0 PASS retarget_pass \
         motion-retarget "$TMP/$clip.json"
 done
-expect 0 PASS 'r.visual_engine_status === "NOT_RUN"' motion-interaction "$TMP/interaction.json"
-expect 0 PASS 'r.attachment_results[0].world_drift_m === 0.0005 && r.attachment_results[0].lock_mode === "BYTE"' \
+expect 0 PASS interaction_pass motion-interaction "$TMP/interaction.json"
+expect 0 PASS q6_pass \
     face-attachment-inspect "$TMP/bundle.glb" --spec "$TMP/face.json"
-expect 1 FAIL 'r.attachment_results[0].world_drift_m === 0.0006 &&
-    r.attachment_results[0].violation === "attachment exceeds maximum drift"' \
+expect 1 FAIL q6_drift_fail \
     face-attachment-inspect "$TMP/over-drift.glb" --spec "$TMP/face.json"
-expect 0 PASS 'r.garments.length === 2 && r.visual_engine_status === "NOT_RUN"' \
+expect 1 FAIL q6_rot_fail \
+    face-attachment-inspect "$TMP/over-rotation.glb" --spec "$TMP/face.json"
+expect 0 PASS cloth_pass \
     cloth-inspect "$TMP/bundle.glb" --spec "$TMP/cloth.json"
-expect 0 PASS 'r.flipbook_facts.transparent_pixel_count === 1 && r.visual_engine_status === "NOT_RUN"' \
+expect 0 PASS vfx_pass \
     vfx-inspect "$TMP/vfx.json" --flipbook "$TMP/atlas.png"
-expect 0 PASS 'r.engine_playback_status === "NOT_RUN"' action-presentation-inspect "$TMP/action.json"
-expect 1 FAIL 'v.errors.some(e => e.code === "UncleanCancelCleanup")' \
+expect 0 PASS action_pass action-presentation-inspect "$TMP/action.json"
+expect 1 FAIL action_cleanup_fail \
     action-presentation-inspect "$TMP/action-leak.json"
-expect 0 PASS 'r.bgm_status === "NOT_RUN" && !r.bgm_generated && r.provenance_entries.length === 2' \
+expect 0 PASS audio_pass \
     audio-connector-inspect "$TMP/audio.json"
-expect 1 FAIL 'r.violations.includes("CopyleftInProcessViolation")' audio-connector-inspect "$TMP/audio-gpl.json"
+expect 1 FAIL audio_license_fail audio-connector-inspect "$TMP/audio-gpl.json"
 for engine in unity unreal godot; do
-    expect 0 PASS 'r.engine_editor_runtime_status === "NOT_RUN" && !r.headless_import_is_render_pass' \
+    expect 0 PASS engine_pass \
         engine-contract-check "$TMP/$engine.json"
 done
-expect 1 FAIL 'v.errors.some(e => e.code === "DataTextureSrgbViolation")' \
+expect 1 FAIL engine_texture_fail \
     engine-contract-check "$TMP/engine-srgb.json"
 
-printf '{"status":"PASS","checks":{"combat_clips":5,"interactions":1,"rigid_attachments":1,"garments":2,"vfx":1,"action_presentations":1,"audio_tracks":2,"engine_contracts":3,"negative_controls":4},"q6":{"max_drift_m":0.0005,"pass_world_drift_m":0.0005,"rejected_world_drift_m":0.0006,"locked_mesh_sha256":"%s"},"not_run":{"live_unity_editor_render":"NOT_RUN","live_unreal_editor_render":"NOT_RUN","live_godot_editor_render":"NOT_RUN","independent_ta_review_status":"NOT_RUN","optional_bgm_generation":"NOT_RUN","asr_tts_playback":"NOT_RUN"}}\n' "$(cat "$TMP/mesh.sha256")"
+printf '{"status":"PASS","checks":{"combat_clips":5,"interactions":1,"rigid_attachments":1,"garments":2,"vfx":1,"action_presentations":1,"audio_tracks":2,"engine_contracts":3,"negative_controls":5},"q6":{"max_drift_m":0.0005,"pass_world_drift_m":0.0005,"rejected_world_drift_m":0.0006,"max_rotation_error_deg":0.1,"pass_rotation_error_deg":0.05,"rejected_rotation_error_deg":0.25,"locked_mesh_sha256":"%s"},"not_run":{"live_unity_editor_render":"NOT_RUN","live_unreal_editor_render":"NOT_RUN","live_godot_editor_render":"NOT_RUN","independent_ta_review_status":"NOT_RUN","optional_bgm_generation":"NOT_RUN","asr_tts_playback":"NOT_RUN"}}\n' "$(cat "$TMP/mesh.sha256")"

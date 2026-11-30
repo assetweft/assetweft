@@ -112,7 +112,7 @@ pub struct AudioConnectorReport {
 }
 
 impl TrackLicensing {
-    fn violations(&self, model_id: &str) -> Vec<&'static str> {
+    fn violations(&self, track: &Track, role_fields: &[&str]) -> Vec<&'static str> {
         let records = [
             self.code_license.as_deref(),
             self.weights_license.as_deref(),
@@ -124,32 +124,19 @@ impl TrackLicensing {
         if records.iter().any(|record| record.is_none_or(blank)) {
             violations.push("IncompleteLicenseProvenance");
         }
-        if records
+        let mut licensing_fields = records
             .into_iter()
             .flatten()
-            .chain([model_id])
-            .any(|record| {
-                let name: String = record
-                    .to_ascii_lowercase()
-                    .chars()
-                    .filter(char::is_ascii_alphanumeric)
-                    .collect();
-                name.contains("fbxsdk") || name.contains("autodeskfbx")
-            })
+            .chain([track.model_id.as_str()]);
+        if licensing_fields
+            .clone()
+            .chain([track.track_id.as_str(), track.wav_path.as_str()])
+            .chain(role_fields.iter().copied())
+            .any(forbidden_dependency)
         {
             violations.push("ForbiddenProprietaryDependency");
         }
-        let copyleft = self.code_license.as_deref().is_some_and(|license| {
-            license
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .any(|part| {
-                    let part = part.to_ascii_uppercase();
-                    part.starts_with("GPL-") || part.starts_with("AGPL-")
-                })
-        }) || self
-            .dependency_name
-            .to_ascii_lowercase()
-            .contains("piper1-gpl");
+        let copyleft = licensing_fields.any(copyleft_reference);
         if copyleft && self.linkage != Linkage::ExternalSubprocess {
             violations.push(if self.linkage == Linkage::InProcess {
                 "CopyleftInProcessViolation"
@@ -161,6 +148,32 @@ impl TrackLicensing {
     }
 }
 
+fn forbidden_dependency(record: &str) -> bool {
+    let name: String = record
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    name.contains("fbxsdk") || name.contains("autodeskfbx")
+}
+
+fn copyleft_reference(record: &str) -> bool {
+    let record = record.to_ascii_lowercase();
+    record.contains("gnu general public license")
+        || record.contains("gnu affero general public license")
+        || record.contains("piper1-gpl")
+        || record
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .any(|part| {
+                part.starts_with("gpl-")
+                    || part.starts_with("agpl-")
+                    || ["gplv2", "gplv3", "agplv2", "agplv3"].iter().any(|prefix| {
+                        part.strip_prefix(prefix)
+                            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+                    })
+            })
+}
+
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
@@ -169,9 +182,10 @@ impl Track {
     pub fn provenance(
         &self,
         role: &'static str,
+        role_fields: &[&str],
         audio: Result<AudioReport, &'static str>,
     ) -> AudioProvenance {
-        let mut violations = self.licensing.violations(&self.model_id);
+        let mut violations = self.licensing.violations(self, role_fields);
         if blank(&self.track_id) || blank(&self.model_id) {
             violations.push("IncompleteTrackIdentity");
         }

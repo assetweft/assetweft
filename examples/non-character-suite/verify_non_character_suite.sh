@@ -23,8 +23,25 @@ const [actual, expected, status, predicate] = process.argv.slice(1);
 const raw = require("fs").readFileSync(0, "utf8");
 const v = JSON.parse(raw);
 const r = v.results;
+const CHECKS = {
+    receipt_only: () => true,
+    sprite_pass: () => r.frame_count === 4 && r.frames.every(f => f.anchor[0] === 0 && f.anchor[1] === 0.5),
+    sprite_loop_fail: () => v.errors.some(e => e.message === "loop bounds must select an inclusive frame range"),
+    card_pass: () => r.visual_quality_status === "NOT_RUN",
+    card_overflow_fail: () => v.errors.some(e => e.message === "TextOverflow" || e.code === "TextOverflow"),
+    building_pass: () => r.triangle_count === 12 && r.unclosed_boundary_edges === 0,
+    foliage_pass: () => r.unclosed_boundary_edges === 4 && r.double_sided_material_count === 1 &&
+        r.alpha_modes.includes("MASK"),
+    foliage_seam_fail: () => r.violations.some(x => x.field === "seam"),
+    retarget_pass: () => r.stages.length === 4 && r.stages.every(s => s.status === "PASS"),
+    interaction_pass: () => r.visual_engine_status === "NOT_RUN",
+    backup_pass: () => r.scope === "backed_up_local_library",
+    restore_pass: () => r.scope === "restored_local_library",
+    catalog_pass: () => r.matches.length === 1 && r.matches[0].version_id === "bm06-static",
+    library_input_fail: () => r === null && v.errors[0].field_path === "library",
+};
 if (raw.includes("\n") || actual !== expected || v.schema_version !== 1 || v.status !== status ||
-    !Array.isArray(v.errors) || !eval(predicate)) {
+    !Array.isArray(v.errors) || !Object.hasOwn(CHECKS, predicate) || !CHECKS[predicate]()) {
     console.error(JSON.stringify({expected, status, predicate, actual, receipt: v}));
     process.exit(1);
 }' "$code" "$wanted_code" "$wanted_status" "$predicate"
@@ -160,23 +177,23 @@ spec("version", {"asset_id": "static", "version_id": "bm06-static", "content_has
 PY
 
 # BM-01 and BM-02: distinguish static and animated character roles.
-expect 0 PASS 'true' validate "$STATIC" --role static-mesh
-expect 1 FAIL 'true' validate "$STATIC" --role rigged-character
-expect 0 PASS 'true' validate "$RIG" --role rigged-character
-expect 0 PASS 'true' motion-strike "$RIG" --with-idle --out "$TMP/strike.glb"
-expect 0 PASS 'true' rigged-simple-components "$TMP/strike.glb" --out-dir "$TMP/character"
+expect 0 PASS receipt_only validate "$STATIC" --role static-mesh
+expect 1 FAIL receipt_only validate "$STATIC" --role rigged-character
+expect 0 PASS receipt_only validate "$RIG" --role rigged-character
+expect 0 PASS receipt_only motion-strike "$RIG" --with-idle --out "$TMP/strike.glb"
+expect 0 PASS receipt_only rigged-simple-components "$TMP/strike.glb" --out-dir "$TMP/character"
 test -s "$TMP/character/motion.json"
 
 # BM-03: real sprite anchors and independently swappable art.
-expect 0 PASS 'r.frame_count === 4 && r.frames.every(f => f.anchor[0] === 0 && f.anchor[1] === 0.5)' \
+expect 0 PASS sprite_pass \
     sprite-inspect "$TMP/sheet.png" --spec "$TMP/sprite.json"
-expect 1 FAIL 'v.errors.some(e => e.message === "loop bounds must select an inclusive frame range")' \
+expect 1 FAIL sprite_loop_fail \
     sprite-inspect "$TMP/sheet.png" --spec "$TMP/sprite-no-loop.json"
 for kind in ui card tile; do
-    expect 0 PASS 'r.visual_quality_status === "NOT_RUN"' \
+    expect 0 PASS card_pass \
         card-template-check "$TMP/$kind.json" --illustration "$TMP/oak.png"
     original=$reply
-    expect 0 PASS 'r.visual_quality_status === "NOT_RUN"' \
+    expect 0 PASS card_pass \
         card-template-check "$TMP/$kind.json" --illustration "$TMP/ash.png"
     printf '%s\n%s\n' "$original" "$reply" | node -e '
 const [a, b] = require("fs").readFileSync(0, "utf8").trimEnd().split("\n").map(line => JSON.parse(line).results);
@@ -187,20 +204,19 @@ if (!/^[a-f0-9]{64}$/.test(a.template_layout_sha256) ||
     process.exit(1);
 }'
 done
-expect 1 FAIL 'v.errors.some(e => e.message === "TextOverflow" || e.code === "TextOverflow")' \
+expect 1 FAIL card_overflow_fail \
     card-template-check "$TMP/card-overflow.json" --illustration "$TMP/oak.png"
 
 # BM-04 and the additional generic mechanical rig checks.
-expect 0 PASS 'r.triangle_count === 12 && r.unclosed_boundary_edges === 0' \
+expect 0 PASS building_pass \
     static-kit-inspect "$TMP/architecture.glb" --spec "$TMP/architecture.json"
-expect 0 PASS 'r.unclosed_boundary_edges === 4 && r.double_sided_material_count === 1 &&
-    r.alpha_modes.includes("MASK")' static-kit-inspect "$TMP/foliage.glb" --spec "$TMP/foliage.json"
-expect 1 FAIL 'r.violations.some(x => x.field === "seam")' \
+expect 0 PASS foliage_pass static-kit-inspect "$TMP/foliage.glb" --spec "$TMP/foliage.json"
+expect 1 FAIL foliage_seam_fail \
     static-kit-inspect "$TMP/foliage.glb" --spec "$TMP/foliage-seam.json"
-expect 0 PASS 'true' validate "$TMP/turret.glb" --role rigged-character
-expect 0 PASS 'r.stages.length === 4 && r.stages.every(s => s.status === "PASS")' \
+expect 0 PASS receipt_only validate "$TMP/turret.glb" --role rigged-character
+expect 0 PASS retarget_pass \
     motion-retarget "$TMP/turret-motion.json"
-expect 0 PASS 'r.visual_engine_status === "NOT_RUN"' motion-interaction "$TMP/turret-interaction.json"
+expect 0 PASS interaction_pass motion-interaction "$TMP/turret-interaction.json"
 
 # BM-05: run the presentation suite through the same executable.
 presentation=$(ASSETWEFT_BIN="$BIN" "$ROOT/examples/presentation-bundle/verify_presentation_bundle.sh")
@@ -213,18 +229,18 @@ if (v.status !== "PASS" || v.checks.combat_clips !== 5 ||
 # BM-06: keep a real catalog object across the SQLite snapshot and reject tampering.
 db=$TMP/library.sqlite
 digest=$(cat "$TMP/object.sha256")
-expect 0 PASS 'true' library init --db "$db"
-expect 0 PASS 'true' catalog commit-object --db "$db" --version "$TMP/version.json" \
+expect 0 PASS receipt_only library init --db "$db"
+expect 0 PASS receipt_only catalog commit-object --db "$db" --version "$TMP/version.json" \
     --file "$STATIC" --expected-len "$(wc -c < "$STATIC" | tr -d ' ')"
-expect 0 PASS 'r.scope === "backed_up_local_library"' library backup --db "$db" --out "$TMP/backup"
-expect 0 PASS 'r.scope === "restored_local_library"' \
+expect 0 PASS backup_pass library backup --db "$db" --out "$TMP/backup"
+expect 0 PASS restore_pass \
     library restore --from "$TMP/backup" --dest "$TMP/restored"
-expect 0 PASS 'r.matches.length === 1 && r.matches[0].version_id === "bm06-static"' \
+expect 0 PASS catalog_pass \
     catalog list --db "$TMP/restored/library.sqlite"
 test "$(sqlite3 "$TMP/restored/library.sqlite" 'PRAGMA integrity_check;')" = ok
 cmp "$STATIC" "$TMP/restored/objects/$digest"
 printf 'corrupt fixture' > "$TMP/backup/objects/$digest"
-expect 2 INVALID_INPUT 'r === null && v.errors[0].field_path === "library"' \
+expect 2 INVALID_INPUT library_input_fail \
     library restore --from "$TMP/backup" --dest "$TMP/refused"
 test ! -e "$TMP/refused/manifest.json"
 

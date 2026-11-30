@@ -49,10 +49,13 @@ fn exact_bytes_dedup_licenses_remain_per_version_and_metadata_is_not_managed() {
     fs::write(&source, bytes).unwrap();
     let first = sample("one", bytes);
     let mut f = fs::File::open(&source).unwrap();
-    app.commit_object(&first, &mut f, bytes.len() as u64, 1024)
+    let object = app
+        .commit_object(&first, &mut f, bytes.len() as u64, 1024)
         .unwrap();
-    let second = sample("two", bytes);
-    app.commit_object(&second, &mut &bytes[..], bytes.len() as u64, 1024)
+    let mut second = sample("two", bytes);
+    second.source = "second source declaration".into();
+    let mut f = fs::File::open(&source).unwrap();
+    app.commit_object(&second, &mut f, bytes.len() as u64, 1024)
         .unwrap();
     app.add_component_reference(&ComponentReference {
         owner_version_id: "one".into(),
@@ -65,7 +68,7 @@ fn exact_bytes_dedup_licenses_remain_per_version_and_metadata_is_not_managed() {
     app.add_asset_version(&external).unwrap();
     assert_eq!(app.managed_object("external").unwrap(), None);
     assert_eq!(app.asset_version("one").unwrap(), Some(first.clone()));
-    assert_eq!(app.asset_version("two").unwrap(), Some(second));
+    assert_eq!(app.asset_version("two").unwrap(), Some(second.clone()));
     assert_eq!(fs::read_dir(d.path().join("objects")).unwrap().count(), 1);
     assert_eq!(
         fs::read(d.path().join("objects").join(&first.content_hash)).unwrap(),
@@ -79,7 +82,16 @@ fn exact_bytes_dedup_licenses_remain_per_version_and_metadata_is_not_managed() {
     );
     app.close().unwrap();
     let mut app = Application::open(&db).unwrap();
-    assert!(app.managed_object("one").unwrap().is_some());
+    for version in [first.clone(), second] {
+        assert_eq!(
+            app.managed_object(&version.version_id).unwrap().as_ref(),
+            Some(&object)
+        );
+        assert_eq!(
+            app.asset_version(&version.version_id).unwrap(),
+            Some(version)
+        );
+    }
     fs::remove_file(d.path().join("objects").join(&first.content_hash)).unwrap();
     assert!(matches!(
         app.managed_object("one"),

@@ -16,6 +16,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     fs::{self, File},
     io::{Cursor, Read},
     path::{Path, PathBuf},
@@ -912,10 +913,16 @@ fn read_bounded(path: &Path) -> Result<(Vec<u8>, String)> {
     ))
 }
 
+struct GlbTicket {
+    nonce: String,
+    object: StoredObject,
+    witness: RefCell<Option<File>>,
+}
+
 #[derive(Default)]
 pub struct WorkbenchService {
     opened: Option<OpenedLibrary>,
-    glb: Option<(String, StoredObject)>,
+    glb: Option<GlbTicket>,
 }
 
 impl WorkbenchService {
@@ -1088,7 +1095,11 @@ impl WorkbenchService {
                 getrandom::fill(&mut nonce)
                     .map_err(|error| ServiceError::new("INTERNAL", error))?;
                 let ticket: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
-                self.glb = Some((ticket.clone(), object.clone()));
+                self.glb = Some(GlbTicket {
+                    nonce: ticket.clone(),
+                    object: object.clone(),
+                    witness: RefCell::default(),
+                });
                 Some(ticket)
             } else {
                 None
@@ -1141,9 +1152,16 @@ impl WorkbenchService {
         })
     }
 
-    pub(crate) fn glb_source(&self, ticket: &str) -> Option<(&Path, &StoredObject)> {
-        let (issued, object) = self.glb.as_ref()?;
-        (issued == ticket).then_some((self.opened.as_ref()?.root().ok()?, object))
+    pub(crate) fn glb_source(
+        &self,
+        ticket: &str,
+    ) -> Option<(&Path, &StoredObject, &RefCell<Option<File>>)> {
+        let issued = self.glb.as_ref()?;
+        (issued.nonce == ticket).then_some((
+            self.opened.as_ref()?.root().ok()?,
+            &issued.object,
+            &issued.witness,
+        ))
     }
 
     pub fn validate_version(&mut self, id: &str, role: &str) -> Result<ValidationDto> {

@@ -10,7 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Digest;
-use std::{fs, path::Path, process::Command};
+use std::{fs, io::Seek, path::Path, process::Command};
 use tauri::http::{Request, Response, header};
 
 const GLB: &[u8] =
@@ -348,6 +348,8 @@ fn managed_glb_ranges_preserve_identity_and_expire_at_library_switch() {
     let ticket = preview["ticket"].as_str().unwrap();
 
     assert_eq!(fetch_glb(&service, ticket, None).status(), 413);
+    let (_, _, witness) = service.glb_source(ticket).unwrap();
+    assert!(witness.borrow().is_none());
     let mut reconstructed = Vec::new();
     for (range, start, end) in [
         (format!("bytes=0-{}", chunk - 1), 0, chunk),
@@ -377,6 +379,20 @@ fn managed_glb_ranges_preserve_identity_and_expire_at_library_switch() {
         }
     }
     assert_eq!(reconstructed, fixture);
+    {
+        let mut verified = witness.borrow().as_ref().unwrap().try_clone().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(verified.metadata().unwrap().nlink(), 0);
+        }
+        // The cloned handle shares the cursor, proving that another response reads this witness.
+        verified.seek(std::io::SeekFrom::Start(11)).unwrap();
+        let overlapping = fetch_glb(&service, ticket, Some("bytes=2-9"));
+        assert_eq!(overlapping.status(), 206);
+        assert_eq!(overlapping.body(), &fixture[2..10]);
+        assert_eq!(verified.stream_position().unwrap(), total as u64);
+    }
     for invalid in [
         "bytes=0-".into(),
         format!("bytes=0-{chunk}"),
@@ -432,6 +448,16 @@ fn managed_glb_ranges_preserve_identity_and_expire_at_library_switch() {
     fixture[last] ^= 1;
     fs::write(&managed, fixture).unwrap();
 
+    let same_library = value(service.load_preview("mesh").unwrap());
+    let new_ticket = same_library["ticket"].as_str().unwrap();
+    assert_ne!(new_ticket, ticket);
+    assert!(service.glb_source(ticket).is_none());
+    assert!(service.glb_source(new_ticket).unwrap().2.borrow().is_none());
+    assert_eq!(
+        fetch_glb(&service, new_ticket, Some("bytes=0-7")).status(),
+        206
+    );
+
     let other = tempfile::tempdir().unwrap();
     let other_db = other.path().join("catalog.sqlite");
     service.open_library(&other_db, true).unwrap();
@@ -441,6 +467,10 @@ fn managed_glb_ranges_preserve_identity_and_expire_at_library_switch() {
     let replacement = value(service.load_preview("mesh").unwrap());
     assert_ne!(replacement["ticket"], ticket);
     assert_eq!(fetch_glb(&service, ticket, Some("bytes=0-7")).status(), 404);
+    assert_eq!(
+        fetch_glb(&service, new_ticket, Some("bytes=0-7")).status(),
+        404
+    );
     assert_eq!(
         fetch_glb(
             &service,
@@ -477,6 +507,49 @@ fn managed_glb_ranges_preserve_identity_and_expire_at_library_switch() {
     let error = service.load_preview("oversized").err().unwrap();
     assert_eq!(error.code, "INVALID_INPUT");
     assert!(error.message.contains("16 MiB"));
+}
+
+#[test]
+fn glb_witness_read_error_rechecks_entire_cas_with_sha() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut service = WorkbenchService::default();
+    service
+        .open_library(&dir.path().join("catalog.sqlite"), true)
+        .unwrap();
+    let input = dir.path().join("fixture.glb");
+    fs::write(&input, GLB).unwrap();
+    service
+        .import_local_file(import_request(&input, "mesh", "GLB"))
+        .unwrap();
+    let preview = value(service.load_preview("mesh").unwrap());
+    let ticket = preview["ticket"].as_str().unwrap();
+    let (_, object, witness) = service.glb_source(ticket).unwrap();
+    let managed = dir.path().join("objects").join(&object.content_hash);
+    assert_eq!(fetch_glb(&service, ticket, None).body(), GLB);
+    assert!(witness.borrow().is_none());
+
+    let fetch = || fetch_glb(&service, ticket, Some("bytes=0-7"));
+    assert_eq!(fetch().status(), 206);
+    witness.borrow().as_ref().unwrap().set_len(0).unwrap();
+    let mut corrupt = GLB.to_vec();
+    *corrupt.last_mut().unwrap() ^= 1;
+    fs::write(&managed, corrupt).unwrap();
+    let response = fetch();
+    assert_eq!(response.status(), 409);
+    assert!(response.body().is_empty());
+    assert!(!response.headers().contains_key(header::CONTENT_RANGE));
+    assert!(witness.borrow().is_none());
+
+    fs::write(&managed, GLB).unwrap();
+    assert_eq!(fetch().status(), 206);
+    witness.borrow().as_ref().unwrap().set_len(0).unwrap();
+    let response = fetch();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.body(), &GLB[..8]);
+    assert_eq!(
+        witness.borrow().as_ref().unwrap().metadata().unwrap().len(),
+        GLB.len() as u64
+    );
 }
 
 #[test]

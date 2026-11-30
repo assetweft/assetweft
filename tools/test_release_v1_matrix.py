@@ -78,7 +78,8 @@ class ReleaseV1MatrixTest(unittest.TestCase):
             "apps/workbench/src-tauri/src/preview_protocol.rs": (
                 "get_all(header::RANGE)", "parse_range(value, total)", "header::CONTENT_RANGE",
                 "StatusCode::PARTIAL_CONTENT", "StatusCode::RANGE_NOT_SATISFIABLE",
-                "read_verified(root, &object.content_hash, total, range)",
+                "read_verified(root, &object.content_hash, total, range, ranged_witness)",
+                "digest.update(block)", "if block != expected",
                 "file.read_exact(block)?", ".body(bytes)",
             ),
         }

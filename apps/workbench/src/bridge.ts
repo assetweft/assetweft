@@ -1,10 +1,44 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type {
   CapabilityOverview, CapabilityRunResult, RunCapabilityRequest,
   ApproveBudgetRequest, BudgetAccount, BudgetIntent, BudgetOverview, ByoGpuRun, CandidateAttempt,
   CandidateHead, CandidateItem, CandidateOverview, InitHeadRequest, ProposeCandidateRequest,
   ReconcileCallRequest, ReserveCallRequest, RunByoGpuRequest,
   FeedbackRecord, FeedbackRequest, ImportRequest, ImportResult, LibrarySession, Preview, Role, Validation, VersionDetail, VersionList } from './types';
+
+const GLB_CHUNK_BYTES = 1024 * 1024;
+const GLB_MAX_BYTES = 16 * GLB_CHUNK_BYTES;
+
+export async function fetchGlb(preview: Extract<Preview, { kind: 'GLB' }>, signal: AbortSignal) {
+  const { ticket, byteLength } = preview;
+  if (!ticket || !Number.isSafeInteger(byteLength) || byteLength < 1 || byteLength > GLB_MAX_BYTES) {
+    throw new Error('Invalid local GLB preview receipt.');
+  }
+  const url = convertFileSrc(ticket, 'assetweft');
+  const bytes = new Uint8Array(byteLength);
+  const ranged = byteLength > GLB_CHUNK_BYTES;
+  for (let start = 0; start < byteLength; start += GLB_CHUNK_BYTES) {
+    signal.throwIfAborted();
+    const end = Math.min(start + GLB_CHUNK_BYTES, byteLength) - 1;
+    const length = end - start + 1;
+    const response = await fetch(url, {
+      headers: ranged ? { Range: `bytes=${start}-${end}` } : undefined,
+      signal,
+    });
+    if (response.status !== (ranged ? 206 : 200) ||
+        response.headers.get('Content-Type') !== 'model/gltf-binary' ||
+        response.headers.get('Content-Length') !== String(length) ||
+        (ranged && response.headers.get('Content-Range') !== `bytes ${start}-${end}/${byteLength}`)) {
+      await response.body?.cancel();
+      throw new Error(`Local GLB preview could not be read (HTTP ${response.status}).`);
+    }
+    const chunk = new Uint8Array(await response.arrayBuffer());
+    signal.throwIfAborted();
+    if (chunk.byteLength !== length) throw new Error('The local GLB preview was truncated.');
+    bytes.set(chunk, start);
+  }
+  return bytes.buffer;
+}
 
 export interface WorkbenchBridge {
   capabilityOverview(): Promise<CapabilityOverview>;

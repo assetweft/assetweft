@@ -31,6 +31,7 @@ const catalog = assetList(document.getElementById('assets')!, {
   importFile: dialogs.importFile,
 });
 const stage = previewStage(document.getElementById('preview')!);
+window.addEventListener('pagehide', stage.dispose, { once: true });
 const inspector = inspectorPanel(document.getElementById('inspector')!, {
   validate: (role) => controller.validate(role),
   feedback: (request) => controller.feedback(request),

@@ -55,10 +55,31 @@ class ReleaseV1MatrixTest(unittest.TestCase):
                 "m.dispose()", "renderer.dispose()", "invoke<ArrayBuffer>('load_fixture'",
             ),
             "examples/desktop-viewport/src-tauri/src/main.rs": ("tauri::ipc::Response::new(bytes)",),
+            "apps/workbench/src/main.ts": (
+                "stage.render(preview)", "addEventListener('pagehide', stage.dispose",
+            ),
             "apps/workbench/src/ui/patterns/preview-stage.ts": (
-                "new WebGLRenderer", "root.traverse", "material.dispose()",
-                "texture.dispose()", "geometry.dispose()", "renderer.dispose()",
-                "Uint8Array.from(atob(preview.glbBase64)", "parseAsync(bytes.buffer",
+                "renderer ??= new WebGLRenderer", "root.traverse", "material.dispose()",
+                "texture.dispose()", "geometry.dispose()", "liveModel?.dispose()",
+                "disposeModel(model)", "renderer?.dispose()", "renderer?.forceContextLoss()",
+                "import { fetchGlb } from '../../bridge'",
+                "const bytes = await fetchGlb(preview, request.signal)", "parseAsync(bytes,",
+            ),
+            "apps/workbench/src/bridge.ts": (
+                "export async function fetchGlb(", "convertFileSrc(ticket, 'assetweft')",
+                "await fetch(url,", 'headers: ranged ? { Range: `bytes=${start}-${end}` }',
+                "response.arrayBuffer()", "bytes.set(chunk, start)", "return bytes.buffer",
+            ),
+            "apps/workbench/src-tauri/src/main.rs": (
+                'register_asynchronous_uri_scheme_protocol("assetweft",',
+                "spawn_blocking(move || match lock(&app.state::<Service>())",
+                "responder.respond(preview_protocol::respond(&service, request))",
+            ),
+            "apps/workbench/src-tauri/src/preview_protocol.rs": (
+                "get_all(header::RANGE)", "parse_range(value, total)", "header::CONTENT_RANGE",
+                "StatusCode::PARTIAL_CONTENT", "StatusCode::RANGE_NOT_SATISFIABLE",
+                "read_verified(root, &object.content_hash, total, range)",
+                "file.read_exact(block)?", ".body(bytes)",
             ),
         }
         for relative, markers in viewport_sources.items():
@@ -66,3 +87,15 @@ class ReleaseV1MatrixTest(unittest.TestCase):
             for marker in markers:
                 with self.subTest(file=relative, marker=marker):
                     self.assertIn(marker, source)
+
+        for relative in (
+            "apps/workbench/src/bridge.ts",
+            "apps/workbench/src/types.ts",
+            "apps/workbench/src/ui/patterns/preview-stage.ts",
+            "apps/workbench/src-tauri/src/workbench_service.rs",
+        ):
+            with self.subTest(file=relative):
+                source = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertNotRegex(
+                    source, r"(?i)\bglb_?base64\b|\batob\s*\(", "GLB preview must use binary ranges",
+                )

@@ -1,4 +1,4 @@
-use super::{canonical_f64, quantize_1e6, semantic_sha256_hex};
+use super::{canonical_f64, canonical_quaternion, quantize_1e6, semantic_sha256_hex};
 use crate::LockMode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,6 +37,10 @@ pub(super) struct Attachment {
     expected_offset_m: [f64; 3],
     max_drift_m: f64,
     lock_mode: String,
+    #[serde(default)]
+    pub expected_rotation_xyzw: Option<[f64; 4]>,
+    #[serde(default)]
+    pub max_rotation_error_deg: Option<f64>,
 }
 
 impl Spec {
@@ -53,6 +57,14 @@ impl Spec {
             LockMode::parse(&attachment.lock_mode).map_err(|err| err.to_string())?;
             if canonical_f64(attachment.max_drift_m).map_err(|err| err.to_string())? < 0.0 {
                 return Err("max_drift_m must be nonnegative".into());
+            }
+            if let Some(rotation) = attachment.expected_rotation_xyzw {
+                canonical_quaternion(rotation).map_err(|err| err.to_string())?;
+            }
+            if let Some(max_deg) = attachment.max_rotation_error_deg
+                && canonical_f64(max_deg).map_err(|err| err.to_string())? < 0.0
+            {
+                return Err("max_rotation_error_deg must be nonnegative".into());
             }
             for coordinate in attachment
                 .expected_offset_m
@@ -92,6 +104,7 @@ pub(super) struct AttachmentPlacement {
     pub socket_offset_m: [f64; 3],
     pub world_drift_m: f64,
     pub rigid: bool,
+    pub rotation_error_deg: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -104,11 +117,20 @@ pub struct AttachmentResult {
     pub offset_m: Option<[f64; 3]>,
     pub drift_m: Option<f64>,
     pub world_drift_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation_error_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_rotation_error_deg: Option<f64>,
     pub status: &'static str,
     pub violation: Option<&'static str>,
 }
 
 impl Attachment {
+    pub fn expected_rotation(&self) -> Option<[f64; 4]> {
+        self.expected_rotation_xyzw
+            .or_else(|| self.max_rotation_error_deg.map(|_| [0.0, 0.0, 0.0, 1.0]))
+    }
+
     pub fn expected_offset(&self) -> [f64; 3] {
         self.expected_offset_m
             .map(|value| quantize_1e6(value).expect("validated spec"))
@@ -129,6 +151,10 @@ impl Attachment {
             offset_m: None,
             drift_m: None,
             world_drift_m: None,
+            rotation_error_deg: None,
+            max_rotation_error_deg: self
+                .max_rotation_error_deg
+                .map(|limit| canonical_f64(limit).expect("validated spec")),
             status: "FAIL",
             violation: Some(
                 "socket and attachment must be unique nodes in the same socket hierarchy",
@@ -144,12 +170,21 @@ impl Attachment {
             report.offset_m = Some(offset);
             report.drift_m = Some(drift);
             report.world_drift_m = Some(world_drift);
+            report.rotation_error_deg = placement.rotation_error_deg;
             report.violation = if !placement.rigid {
                 Some(
                     "attachment subtree contains skinning, morph targets, or independently animated nodes",
                 )
             } else if drift > max_drift_m || world_drift > max_drift_m {
                 Some("attachment exceeds maximum drift")
+            } else if self.expected_rotation().is_some() && report.rotation_error_deg.is_none() {
+                Some("attachment rotation basis is invalid")
+            } else if report
+                .rotation_error_deg
+                .zip(report.max_rotation_error_deg)
+                .is_some_and(|(error, max)| error > max)
+            {
+                Some("attachment exceeds maximum rotation error")
             } else {
                 report.status = "PASS";
                 None

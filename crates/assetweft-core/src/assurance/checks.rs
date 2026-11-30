@@ -64,7 +64,11 @@ pub fn inspect_audio_connector_file(
     let spec: ConnectorSpec =
         serde_json::from_slice(&bytes).map_err(|e| invalid("spec", e.to_string()))?;
     let directory = path.parent().unwrap_or_else(|| Path::new(""));
-    let inspect = |role, track: &Track, transcript: Option<&str>, region: Option<&LoopRegion>| {
+    let inspect = |role,
+                   track: &Track,
+                   role_fields: &[&str],
+                   transcript: Option<&str>,
+                   region: Option<&LoopRegion>| {
         let spec: AudioSpec = serde_json::from_value(serde_json::json!({
             "expected_channels": track.expected_channels,
             "expected_sample_rate_hz": track.expected_sample_rate_hz,
@@ -84,20 +88,38 @@ pub fn inspect_audio_connector_file(
             Ok(_) => Err("InvalidAudioConstraints"),
             Err(_) => Err("InvalidWavFormat"),
         };
-        Ok(track.provenance(role, audio))
+        Ok(track.provenance(role, role_fields, audio))
     };
 
     let mut entries = vec![inspect(
         "voice",
         &spec.voice.track,
+        &[
+            &spec.voice.voice_id,
+            &spec.voice.script_text,
+            &spec.voice.text_version,
+            &spec.voice.external_runtime_status,
+        ],
         Some(&spec.voice.script_text),
         None,
     )?];
     for sfx in &spec.sfx {
-        entries.push(inspect("sfx", &sfx.track, None, sfx.loop_region.as_ref())?);
+        entries.push(inspect(
+            "sfx",
+            &sfx.track,
+            &[&sfx.category],
+            None,
+            sfx.loop_region.as_ref(),
+        )?);
     }
     if let Some(bgm) = &spec.bgm {
-        entries.push(inspect("bgm", &bgm.track, None, bgm.loop_region.as_ref())?);
+        entries.push(inspect(
+            "bgm",
+            &bgm.track,
+            &[],
+            None,
+            bgm.loop_region.as_ref(),
+        )?);
     }
     Ok(spec.report(entries))
 }
@@ -1012,6 +1034,9 @@ fn face_attachment_report(
                             translation(multiply(worlds[socket], expected)),
                         ),
                         rigid,
+                        rotation_error_deg: attachment
+                            .expected_rotation()
+                            .and_then(|expected| face_rotation_error(transform, expected)),
                     }
                 })
             }
@@ -1020,6 +1045,51 @@ fn face_attachment_report(
         results.push(attachment.inspect(placement)?);
     }
     spec.inspect(facts, results)
+}
+
+fn face_rotation_error(
+    transform: super::static_kit_domain::Matrix,
+    expected: [f64; 4],
+) -> Option<f64> {
+    let xyz = |[x, y, z, _]: [f64; 4]| [x, y, z];
+    let normalize = |[x, y, z]: [f64; 3]| {
+        let length = x.hypot(y).hypot(z);
+        (length.is_finite() && length > 0.0).then(|| [x / length, y / length, z / length])
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let x_axis = normalize(xyz(transform[0]))?;
+    let y = normalize(xyz(transform[1]))?;
+    let z = normalize(xyz(transform[2]))?;
+    let projection = dot(x_axis, y);
+    let y_perpendicular = std::array::from_fn(|i| y[i] - projection * x_axis[i]);
+    let [a, b, c] = x_axis;
+    let [d, e, f] = normalize(y_perpendicular)?;
+    let y_axis = [d, e, f];
+    let z_axis = [b * f - c * e, c * d - a * f, a * e - b * d];
+    if dot(y_perpendicular, y_perpendicular) <= 1e-12 || dot(z_axis, z) <= 1e-6 {
+        return None;
+    }
+
+    let norm = expected.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let [x, y, z, w] = expected.map(|v| v / norm);
+    let expected_x = [
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y + z * w),
+        2.0 * (x * z - y * w),
+    ];
+    let expected_y = [
+        2.0 * (x * y - z * w),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z + x * w),
+    ];
+    let expected_z = [
+        2.0 * (x * z + y * w),
+        2.0 * (y * z - x * w),
+        1.0 - 2.0 * (x * x + y * y),
+    ];
+    let trace = dot(expected_x, x_axis) + dot(expected_y, y_axis) + dot(expected_z, z_axis);
+    let cosine = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0);
+    super::quantize_1e6(cosine.acos().to_degrees()).ok()
 }
 
 fn face_track_playable(

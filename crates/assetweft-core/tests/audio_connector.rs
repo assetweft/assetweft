@@ -169,3 +169,55 @@ fn rejects_unplayable_wavs_and_loop_seams() {
     fs::write(&file, b"RIFF").unwrap();
     assert_eq!(inspect(&dir, &manifest()).violations, ["InvalidWavFormat"]);
 }
+
+#[test]
+fn scans_license_provenance_and_all_track_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["track.wav", "fbx_sdk.wav"] {
+        fs::write(dir.path().join(name), WAV).unwrap();
+    }
+    for field in [
+        "licensing/code_license",
+        "licensing/weights_license",
+        "licensing/dataset_license",
+        "licensing/service_tos_ref",
+        "licensing/dependency_name",
+        "model_id",
+    ] {
+        for spelling in [
+            "GPLv2",
+            "GPLv3",
+            "AGPLv2",
+            "agPlV3",
+            "GNU General Public License",
+            "GNU Affero General Public License",
+        ] {
+            let mut spec = manifest();
+            *spec.pointer_mut(&format!("/sfx/0/{field}")).unwrap() = json!(spelling);
+            assert_eq!(
+                inspect(&dir, &spec).violations,
+                ["CopyleftInProcessViolation"],
+                "{field}: {spelling}"
+            );
+            spec["sfx"][0]["licensing"]["linkage"] = json!("external_subprocess");
+            assert!(inspect(&dir, &spec).violations.is_empty());
+        }
+    }
+    for field in [
+        "/voice/track_id",
+        "/voice/text_version",
+        "/voice/script_text",
+        "/voice/voice_id",
+        "/voice/external_runtime_status",
+        "/sfx/0/category",
+        "/sfx/0/wav_path",
+    ] {
+        let mut spec = manifest();
+        *spec.pointer_mut(field).unwrap() = json!("fbx_sdk.wav");
+        assert_eq!(
+            inspect(&dir, &spec).violations,
+            ["ForbiddenProprietaryDependency"],
+            "{field}"
+        );
+    }
+}

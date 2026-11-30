@@ -57,18 +57,18 @@
 | 项 | 当前检查与剩余边界 |
 | --- | --- |
 | 1. G-DET-1 / DeterminismPolicy | [规范化实现](../crates/assetweft-core/src/assurance/determinism_domain.rs) 与 [确定性测试](../crates/assetweft-core/tests/determinism.rs) → `VERIFIED_OFFLINE`，覆盖负零、非有限数、1e-6 ties-even、四元数半球和样本哈希。全链路 SEMANTIC 执行及禁 FMA/libm 跨平台保证 `NOT_RUN`。 |
-| 2. Q6 | [表现包] 的 BYTE 锁挂点对照 0.5 mm PASS、0.6 mm FAIL，另核固定挂点网格摘要 → `VERIFIED_OFFLINE`。完整 Mesh/Material 语义锁、旋转 ≤ 0.1° 与同一 Q6 A/B 脚滑不恶化 `NOT_RUN`。 |
+| 2. Q6 | [表现包] 的 BYTE 锁挂点对照 0.5 mm PASS、0.6 mm FAIL，同一网格摘要下，socket 局部旋转误差限值 0.1°（0.05° PASS、0.25° FAIL）→ `VERIFIED_OFFLINE`。完整 Mesh/Material 语义锁与同一 Q6 A/B 脚滑不恶化 `NOT_RUN`。 |
 | 3. EngineTransformContract | `engine-contract-check` 与 [引擎测试] → `VERIFIED_OFFLINE`。校验 glTF 到三引擎的轴/单位变换、Unity/Unreal 手性与绕序、逆绑定矩阵共轭、ORM/MetallicSmoothness 与线性数据纹理，真实编辑器结果 `NOT_RUN`。 |
-| 4. Q1/E08/E11 | `audio-connector-inspect` 与 [许可测试](../crates/assetweft-core/tests/audio_connector.rs) → `VERIFIED_OFFLINE`，区分代码、权重、数据集、ToS 与各轨来源，拒绝进程内 GPL piper1-gpl。Apache-2.0 OR MIT 双许可发版、闭源 Autodesk FBX SDK 排除的完整发布审计、生产 CAS 去重后溯源与实际供应商权利核验 `NOT_RUN`。 |
+| 4. Q1/E08/E11 | `audio-connector-inspect` 与 [许可测试](../crates/assetweft-core/tests/audio_connector.rs) → `VERIFIED_OFFLINE`，区分代码、权重、数据集、ToS 与各轨来源，RW20 P2 覆盖 SPDX 与非 SPDX GPL/AGPL 拼写、子进程隔离和全部轨道文本字段中的 Autodesk FBX SDK 标记。Apache-2.0 OR MIT 双许可发版、闭源 Autodesk FBX SDK 排除的完整发布审计、生产 CAS 去重后溯源与实际供应商权利核验 `NOT_RUN`。 |
 | 5. HY4-P0-02 | [隔离前端](../examples/desktop-viewport/src/main.ts) 与 [Tauri 命令](../examples/desktop-viewport/src-tauri/src/main.rs) 使用 ArrayBuffer / raw IPC Response，复用单渲染器并释放几何、材质和渲染器。Workbench [预览组件](../apps/workbench/src/ui/patterns/preview-stage.ts) 遍历释放纹理、材质、几何与渲染器，GLB 仍经 [桥](../apps/workbench/src/bridge.ts) 的 JSON Base64 并解码为字节。静态检查 `VERIFIED_OFFLINE`；异步 URI + Range、大资产流式传输、Workbench 二进制 IPC 与显存压力验收 `NOT_RUN`。 |
 | 6. Q8 | [Workbench token 入口](../apps/workbench/README.md) 与 [Native CI] 提供 token、组件测试及构建检查。设计定稿、前置独立评审及用户观察的发布证据 `NOT_RUN`。 |
-| 7. V1 Non-Goals + BM-01..BM-06 | [非角色套件] 记录静态网格、骨骼、2D、静态套件、表现包、恢复六项 → `VERIFIED_OFFLINE`。游戏运行时 AI、商业资源提取、完整 DCC 替代与强制云账号为 V1 非目标。实际用户任务观察、live engine 视口与市场假设 `NOT_RUN`。 |
+| 7. V1 Non-Goals + BM-01..BM-06 | [非角色套件] 记录静态网格、骨骼、2D、静态套件、表现包、恢复六项 → `VERIFIED_OFFLINE`。RW22 P2 已将两套脚本的响应断言限定为固定命名检查。游戏运行时 AI、商业资源提取、完整 DCC 替代与强制云账号为 V1 非目标。实际用户任务观察、live engine 视口与市场假设 `NOT_RUN`。 |
 | 8. R13 | [Catalog 契约](../crates/assetweft-core/src/catalog/CONTRACT.md) 与 [备份测试](../crates/assetweft-core/tests/backup.rs) 提供本地不可变对象/版本与恢复验证。将来同步需显式启用，仅用不可变版本/哈希/清单/对象，禁止自动上传与直接同步 SQLite 原目录。同步实现及双端故障验证 `NOT_RUN`。 |
 
 ## #99 视口与 #28 金额精度
 
-- #99 的 [隔离视口](../examples/desktop-viewport/README.md) 使用固定三角网格。macOS Tauri 窗口的 canvas 导出通过比较器，`--wrong-bounds` 被拒后用同一对文件恢复 PASS。macOS OS screenshot/ICC、Windows/Linux native viewport captures、缩放及独立窗口验收仍为 `NOT_RUN`。
-- #28 的 [运行桥测试] 与 [运行桥实现](../crates/assetweft-core/src/execution/runtime_application.rs) → `VERIFIED_OFFLINE`。协议支持 0–18 位，预算上限 9 位；10–18 位保留原观察并报告 UnsupportedScale，超出 i64 上限报告 AmountOverflow。[协议入口](../crates/assetweft-core/src/execution/application.rs) 拒绝 19 位，专门的 19 位复验 `NOT_RUN`。离线桥验证预留保留、拒绝入账及调用边界，真实供应商结算与授权 `NOT_RUN`。
+- #99 的 [隔离视口](../examples/desktop-viewport/README.md) 使用固定三角网格。macOS Tauri 窗口的 canvas 导出通过比较器，`--wrong-bounds` 被拒后用同一对文件恢复 PASS。本轮 macOS 隔离视口在建立运行目录时阻塞，未取得窗口与新渲染观测，OS screenshot/ICC 为 `NOT_RUN`。Windows/Linux native viewport captures、缩放及独立窗口验收仍为 `NOT_RUN`。
+- #28 的 [运行桥测试] 与 [运行桥实现](../crates/assetweft-core/src/execution/runtime_application.rs) → `VERIFIED_OFFLINE`。协议支持 0–18 位，预算上限 9 位；10–18 位保留原观察并报告 UnsupportedScale，超出 i64 上限报告 AmountOverflow。[协议入口](../crates/assetweft-core/src/execution/application.rs) 拒绝 19 位，专门测试断言 InvalidUsage、预留 10、无扣款和无回执。离线桥验证预留保留、拒绝入账及调用边界，真实供应商结算与授权 `NOT_RUN`。
 
 ## 运行时与发布边界
 

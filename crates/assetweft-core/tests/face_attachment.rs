@@ -212,3 +212,75 @@ fn sparse_facial_keys_are_checked_and_playable() {
         "file"
     );
 }
+
+#[test]
+fn socket_relative_rotation_respects_limit_and_positive_scale() {
+    let rotation = |degrees: f64| {
+        let half = degrees.to_radians() / 2.0;
+        [0.0, 0.0, half.sin(), half.cos()]
+    };
+    let mut document = json!({"asset":{"version":"2.0"}, "nodes":[
+        {"name":"socket","children":[1],"rotation":rotation(90.0)},
+        {"children":[2],"rotation":rotation(1.0),"scale":[2,2,2]},
+        {"name":"shoulder","translation":[0.1,0,0]}]});
+    let mut spec = spec("not-applicable", "shoulder");
+    let half = 1_f64.to_radians();
+    spec["rigid_attachments"][0]["expected_offset_m"] =
+        json!([0.2 * half.cos(), 0.2 * half.sin(), 0.0]);
+    spec["rigid_attachments"][0]["max_drift_m"] = json!(0.101);
+    spec["rigid_attachments"][0]["expected_rotation_xyzw"] = json!(rotation(1.0));
+    spec["rigid_attachments"][0]["max_rotation_error_deg"] = json!(0.1);
+
+    for (degrees, status, violation) in [
+        (0.05, "PASS", None),
+        (0.1, "PASS", None),
+        (
+            0.25,
+            "FAIL",
+            Some("attachment exceeds maximum rotation error"),
+        ),
+    ] {
+        document["nodes"][2]["rotation"] = json!(rotation(degrees));
+        let report = inspect(&glb(&document, &[]), &spec.to_string()).unwrap();
+        let result = &report.attachment_results[0];
+        assert_eq!(result.rotation_error_deg, Some(degrees));
+        assert_eq!(result.max_rotation_error_deg, Some(0.1));
+        assert_eq!((result.status, result.violation), (status, violation));
+    }
+
+    document["nodes"][2]["scale"] = json!([0, 0, 0]);
+    let result = &inspect(&glb(&document, &[]), &spec.to_string())
+        .unwrap()
+        .attachment_results[0];
+    assert_eq!(result.status, "FAIL");
+    assert_eq!(result.rotation_error_deg, None);
+    assert_eq!(
+        result.violation,
+        Some("attachment rotation basis is invalid")
+    );
+}
+
+#[test]
+fn rotation_spec_rejects_invalid_inputs_and_omits_unconfigured_results() {
+    let (document, bin) = face();
+    let bytes = glb(&document, &bin);
+    let mut spec = spec("not-applicable", "helmet");
+    let report = inspect(&bytes, &spec.to_string()).unwrap();
+    let result = serde_json::to_value(&report.attachment_results[0]).unwrap();
+    assert!(result.get("rotation_error_deg").is_none());
+    assert!(result.get("max_rotation_error_deg").is_none());
+
+    spec["rigid_attachments"][0]["expected_rotation_xyzw"] = json!([0, 0, 0, 0]);
+    assert_eq!(
+        inspect(&bytes, &spec.to_string()).err().unwrap().field,
+        "spec"
+    );
+    let non_finite = spec.to_string().replace("[0,0,0,0]", "[0,0,0,1e400]");
+    assert_eq!(inspect(&bytes, &non_finite).err().unwrap().field, "spec");
+    spec["rigid_attachments"][0]["expected_rotation_xyzw"] = json!([0, 0, 0, 1]);
+    spec["rigid_attachments"][0]["max_rotation_error_deg"] = json!(-0.1);
+    assert_eq!(
+        inspect(&bytes, &spec.to_string()).err().unwrap().field,
+        "spec"
+    );
+}

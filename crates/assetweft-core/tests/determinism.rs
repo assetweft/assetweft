@@ -71,6 +71,17 @@ fn quaternion_sign_is_canonical_even_after_w_rounds_to_zero() {
             semantic_sha256_hex(&opposite).unwrap()
         );
     }
+    // Positive-w representative [-3, 2, -1, 7] / sqrt(63), rounded to micro-units (#142).
+    let q = [3.0, -2.0, 1.0, -7.0];
+    let expected = [-0.377964f64, 0.251976, -0.125988, 0.881917];
+    for input in [q, q.map(|value| -value)] {
+        let canonical = canonical_quaternion(input).unwrap();
+        assert_eq!(canonical.map(f64::to_bits), expected.map(f64::to_bits));
+        assert_eq!(
+            semantic_sha256_hex(&canonical).unwrap(),
+            "19f1b3dd01b5e3d40fccf8d1c20646f724bf9b6a5e22f9de097082a2a63aa83c"
+        );
+    }
     for q in [[0.0; 4], [1e-12, 0.0, 0.0, 0.0], [f64::MAX, 0.0, 0.0, 0.0]] {
         assert_eq!(canonical_quaternion(q), Err(DegenerateQuaternion));
     }

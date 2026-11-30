@@ -56,7 +56,8 @@ jobs:
           cargo test --locked -p assetweft-core \
             --test sqlite_prototype \
             --test library \
-            --test native_recovery
+            --test native_recovery \
+            --test determinism
 
       - name: Overlapping budget writer transactions
         run: cargo test --locked -p assetweft-core --lib application::budget_contention::overlapping_claim_and_cancel -- --exact

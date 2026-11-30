@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod preview_protocol;
 #[cfg(test)]
 mod service_tests;
 mod workbench_service;
@@ -200,6 +201,27 @@ async fn run_byo_gpu(
 fn main() {
     tauri::Builder::default()
         .manage(Service::default())
+        .register_asynchronous_uri_scheme_protocol("assetweft", |ctx, request, responder| {
+            if ctx.webview_label() != "main" {
+                responder.respond(
+                    tauri::http::Response::builder()
+                        .status(403)
+                        .body(Vec::new())
+                        .unwrap(),
+                );
+                return;
+            }
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || match lock(&app.state::<Service>()) {
+                Ok(service) => responder.respond(preview_protocol::respond(&service, request)),
+                Err(_) => responder.respond(
+                    tauri::http::Response::builder()
+                        .status(500)
+                        .body(Vec::new())
+                        .unwrap(),
+                ),
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             open_library,
             capability_overview,

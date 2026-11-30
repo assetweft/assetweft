@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Digest;
 use std::{fs, path::Path, process::Command};
+use tauri::http::{Request, Response, header};
 
 const GLB: &[u8] =
     include_bytes!("../../../../crates/assetweft-core/tests/fixtures/validation/mesh_only.glb");
@@ -19,6 +20,14 @@ const WAV: &[u8] = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x8
 
 fn value(item: impl Serialize) -> Value {
     serde_json::to_value(item).unwrap()
+}
+
+fn fetch_glb(service: &WorkbenchService, ticket: &str, range: Option<&str>) -> Response<Vec<u8>> {
+    let mut request = Request::builder().uri(format!("assetweft://localhost/{ticket}"));
+    if let Some(range) = range {
+        request = request.header(header::RANGE, range);
+    }
+    super::preview_protocol::respond(service, request.body(vec![]).unwrap())
 }
 
 fn import_request(path: &Path, version: &str, format: &str) -> ImportLocalFileRequest {
@@ -165,11 +174,24 @@ fn commands_follow_catalog_storage_validation_and_history() {
     assert_eq!(glb["kind"], "GLB");
     assert_eq!(glb["validation"]["formatStatus"], "PASS");
     assert_eq!(glb["validation"]["fileSha256"], mesh.content_hash);
-    assert_eq!(
-        STANDARD.decode(glb["glbBase64"].as_str().unwrap()).unwrap(),
-        GLB
+    assert!(
+        glb.get("glbBase64").is_none(),
+        "GLB bytes went through JSON IPC"
     );
+    let ticket = glb["ticket"].as_str().unwrap();
+    let full = fetch_glb(&service, ticket, None);
+    assert_eq!(full.status(), 200);
+    assert_eq!(full.headers()[header::CONTENT_TYPE], "model/gltf-binary");
+    assert_eq!(
+        full.headers()[header::CONTENT_LENGTH],
+        GLB.len().to_string()
+    );
+    assert_eq!(full.headers()[header::ACCEPT_RANGES], "bytes");
+    assert_eq!(full.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(!full.headers().contains_key(header::CONTENT_RANGE));
+    assert_eq!(full.body(), GLB);
     let png = value(service.load_preview("image").unwrap());
+    assert_eq!(fetch_glb(&service, ticket, None).status(), 404);
     assert_eq!(png["previewKind"], "CORE_THUMBNAIL");
     assert!(
         png["dataUrl"]
@@ -298,6 +320,163 @@ fn commands_follow_catalog_storage_validation_and_history() {
         value(service.load_preview("mesh").unwrap())["availability"],
         "MISSING"
     );
+}
+
+#[test]
+fn managed_glb_ranges_preserve_identity_and_expire_at_library_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.sqlite");
+    let mut service = WorkbenchService::default();
+    service.open_library(&db, true).unwrap();
+    let chunk = super::preview_protocol::CHUNK_BYTES as usize;
+    let json_len = u32::from_le_bytes(GLB[12..16].try_into().unwrap()) as usize;
+    let mut fixture = GLB[..20 + json_len].to_vec();
+    fixture.resize(fixture.len() + chunk, b' ');
+    fixture.extend_from_slice(&GLB[20 + json_len..]);
+    let total = fixture.len();
+    fixture[8..12].copy_from_slice(&(total as u32).to_le_bytes());
+    fixture[12..16].copy_from_slice(&((json_len + chunk) as u32).to_le_bytes());
+    let input = dir.path().join("fixture.glb");
+    fs::write(&input, &fixture).unwrap();
+    let stored = value(
+        service
+            .import_local_file(import_request(&input, "mesh", "GLB"))
+            .unwrap(),
+    );
+    let preview = value(service.load_preview("mesh").unwrap());
+    assert_eq!(preview["byteLength"], total);
+    let ticket = preview["ticket"].as_str().unwrap();
+
+    assert_eq!(fetch_glb(&service, ticket, None).status(), 413);
+    let mut reconstructed = Vec::new();
+    for (range, start, end) in [
+        (format!("bytes=0-{}", chunk - 1), 0, chunk),
+        (format!("bytes={chunk}-"), chunk, total),
+        ("bytes=-8".into(), total - 8, total),
+        (
+            format!("bytes={}-{}", total - 1, total + 10),
+            total - 1,
+            total,
+        ),
+    ] {
+        let partial = fetch_glb(&service, ticket, Some(&range));
+        assert_eq!(partial.status(), 206);
+        assert_eq!(partial.headers()[header::CONTENT_TYPE], "model/gltf-binary");
+        assert_eq!(partial.headers()[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(
+            partial.headers()[header::CONTENT_LENGTH],
+            (end - start).to_string()
+        );
+        assert_eq!(
+            partial.headers()[header::CONTENT_RANGE],
+            format!("bytes {start}-{}/{total}", end - 1)
+        );
+        assert_eq!(partial.body(), &fixture[start..end]);
+        if start <= chunk {
+            reconstructed.extend_from_slice(partial.body());
+        }
+    }
+    assert_eq!(reconstructed, fixture);
+    for invalid in [
+        "bytes=0-".into(),
+        format!("bytes=0-{chunk}"),
+        format!("bytes={total}-"),
+        "bytes=6-5".into(),
+        "bytes=-0".into(),
+        "bytes=-".into(),
+        "bytes=+0-4".into(),
+        "bytes=0-4,6-8".into(),
+        "items=0-4".into(),
+        "bytes=18446744073709551616-".into(),
+    ] {
+        let response = fetch_glb(&service, ticket, Some(&invalid));
+        assert_eq!(response.status(), 416, "{invalid}");
+        assert_eq!(
+            response.headers()[header::CONTENT_RANGE],
+            format!("bytes */{total}")
+        );
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "0");
+        assert!(response.body().is_empty());
+    }
+    let uri = format!("assetweft://localhost/{ticket}");
+    let request = |uri: &str| Request::builder().uri(uri);
+    let foreign = request(&uri).header(header::ORIGIN, "https://example.org");
+    assert_eq!(
+        super::preview_protocol::respond(&service, foreign.body(vec![]).unwrap()).status(),
+        403
+    );
+    let duplicates = request(&uri)
+        .header(header::RANGE, "bytes=0-3")
+        .header(header::RANGE, "bytes=5-8");
+    assert_eq!(
+        super::preview_protocol::respond(&service, duplicates.body(vec![]).unwrap()).status(),
+        416
+    );
+    for path in ["../../fixture.glb", "%2E%2E%2Ffixture.glb", "mesh"] {
+        assert_eq!(fetch_glb(&service, path, None).status(), 404);
+    }
+
+    let managed = dir
+        .path()
+        .join("objects")
+        .join(stored["contentHash"].as_str().unwrap());
+    let last = fixture.len() - 1;
+    fixture[last] ^= 1;
+    fs::write(&managed, &fixture).unwrap();
+    let corrupt = fetch_glb(&service, ticket, Some("bytes=0-7"));
+    assert_eq!(corrupt.status(), 409);
+    assert!(!corrupt.headers().contains_key(header::CONTENT_RANGE));
+    assert!(corrupt.body().is_empty());
+    fs::remove_file(&managed).unwrap();
+    assert_eq!(fetch_glb(&service, ticket, Some("bytes=0-7")).status(), 404);
+    fixture[last] ^= 1;
+    fs::write(&managed, fixture).unwrap();
+
+    let other = tempfile::tempdir().unwrap();
+    let other_db = other.path().join("catalog.sqlite");
+    service.open_library(&other_db, true).unwrap();
+    service
+        .import_local_file(import_request(&input, "mesh", "GLB"))
+        .unwrap();
+    let replacement = value(service.load_preview("mesh").unwrap());
+    assert_ne!(replacement["ticket"], ticket);
+    assert_eq!(fetch_glb(&service, ticket, Some("bytes=0-7")).status(), 404);
+    assert_eq!(
+        fetch_glb(
+            &service,
+            replacement["ticket"].as_str().unwrap(),
+            Some("bytes=0-7")
+        )
+        .status(),
+        206
+    );
+
+    let bad = other.path().join("invalid.glb");
+    fs::write(&bad, b"invalid GLB").unwrap();
+    service
+        .import_local_file(import_request(&bad, "invalid", "GLB"))
+        .unwrap();
+    let failed = value(service.load_preview("invalid").unwrap());
+    assert_eq!(failed["validation"]["formatStatus"], "FAIL");
+    assert!(failed["ticket"].is_null());
+
+    let oversized = vec![0; 16 * 1024 * 1024 + 1];
+    let version = AssetVersion {
+        version_id: "oversized".into(),
+        content_hash: sha2::Sha256::digest(&oversized)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        ..metadata()
+    };
+    let size = oversized.len() as u64;
+    Application::open_existing(&other_db)
+        .unwrap()
+        .commit_object(&version, &mut oversized.as_slice(), size, size)
+        .unwrap();
+    let error = service.load_preview("oversized").err().unwrap();
+    assert_eq!(error.code, "INVALID_INPUT");
+    assert!(error.message.contains("16 MiB"));
 }
 
 #[test]

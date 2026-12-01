@@ -35,6 +35,37 @@ pub(crate) fn propose(port: &mut impl Staging, p: &Proposal) -> Result<Candidate
     )?;
     port.freeze(FrozenProposal { candidate })
 }
+
+pub(crate) fn propose_local_retime(
+    port: &mut (impl Staging + super::local_retime_application::LoadOwner),
+    p: &Proposal,
+) -> Result<Candidate, StagingError> {
+    use super::local_retime_application as local_retime;
+    let editable = local_retime_editable(p)?;
+    let (base, edited) = local_retime::check_pair(port, &p.base_version, &p.candidate_version)?;
+    let mut candidate = staging_domain::descriptor(
+        p,
+        editable,
+        base.snapshots(),
+        edited.snapshots(),
+        local_retime::SOURCE,
+        local_retime::STRUCTURE,
+    )?;
+    candidate
+        .not_run
+        .retain(|item| item != "FORMAT_AND_ROLE_VALIDATION");
+    port.freeze(FrozenProposal { candidate })
+}
+
+pub(crate) fn local_retime_editable(p: &Proposal) -> Result<Vec<String>, StagingError> {
+    let editable = staging_domain::editable(p, super::local_retime_application::check_contract)?;
+    if p.contract.is_none() || editable != ["motion"] {
+        return Err(StagingError::InvalidInput(
+            "expected local motion-only BYTE retime",
+        ));
+    }
+    Ok(editable)
+}
 pub(crate) fn propose_rigged_simple(
     port: &mut impl super::staging_ports::RiggedSimpleStaging,
     p: &Proposal,

@@ -228,7 +228,7 @@ fn grammar() -> Command {
                 )
                 .subcommand(
                     Command::new("propose")
-                        .about("Stage a managed local byte fixture descriptor; no acceptance or head advance")
+                        .about("Stage a managed local BYTE descriptor under a supported contract")
                         .arg(db())
                         .arg(Arg::new("proposal").long("proposal").required(true)
                             .value_parser(value_parser!(PathBuf))),
@@ -236,6 +236,12 @@ fn grammar() -> Command {
                 .subcommand(
                     Command::new("schedule-rigged-simple-motion")
                         .about("Schedule affected steps for a pinned motion edit on an initialized head")
+                        .arg(db())
+                        .arg(Arg::new("proposal").long("proposal").required(true).value_parser(value_parser!(PathBuf))),
+                )
+                .subcommand(
+                    Command::new("schedule-local-motion-retime")
+                        .about("Schedule one local GLB recovery retime on an initialized head")
                         .arg(db())
                         .arg(Arg::new("proposal").long("proposal").required(true).value_parser(value_parser!(PathBuf))),
                 )
@@ -626,6 +632,7 @@ fn run() -> (i32, Value) {
             "initialize" => "candidate initialize",
             "propose" => "candidate propose",
             "schedule-rigged-simple-motion" => "candidate schedule-rigged-simple-motion",
+            "schedule-local-motion-retime" => "candidate schedule-local-motion-retime",
             "propose-rigged-simple-motion" => "candidate propose-rigged-simple-motion",
             "attempt" => "candidate attempt",
             "show" => "candidate show",
@@ -638,6 +645,7 @@ fn run() -> (i32, Value) {
                 | "propose"
                 | "propose-rigged-simple-motion"
                 | "schedule-rigged-simple-motion"
+                | "schedule-local-motion-retime"
         ) {
             return production::candidate_write_response(wire, call_id, action, query_args, limits);
         }

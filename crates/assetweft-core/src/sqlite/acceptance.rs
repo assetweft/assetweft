@@ -36,6 +36,17 @@ impl crate::production::rigged_simple::InspectOwner for SqliteAcceptance<'_> {
         crate::production::staging_sqlite::inspect_rigged_owner(self.conn, self.root, version, pin)
     }
 }
+impl crate::production::local_retime_application::LoadOwner for SqliteAcceptance<'_> {
+    fn load_local_retime_owner(
+        &mut self,
+        version: &str,
+        edited: bool,
+    ) -> Result<crate::production::local_retime_application::Checked, AcceptanceError> {
+        crate::production::staging_sqlite::load_local_retime_owner(
+            self.conn, self.root, version, edited,
+        )
+    }
+}
 impl AcceptanceInputs for SqliteAcceptance<'_> {
     fn existing_receipt(&mut self, id: &str) -> Result<Option<Acceptance>, AcceptanceError> {
         crate::production::initialization_application::read(
@@ -89,18 +100,19 @@ impl CommitAcceptance for SqliteAcceptance<'_> {
 }
 impl SqliteAcceptance<'_> {
     fn commit(&mut self, decision: VerifiedAcceptance) -> Result<Acceptance, LibraryError> {
+        use crate::production::local_retime_application::catalog_refs;
         let candidate = decision.candidate();
         let id = candidate.id.clone();
         let _guard = crate::production::staging_sqlite::guard(self.root)?;
         crate::production::staging_sqlite::check_refs(
             self.conn,
             &candidate.base_version,
-            &candidate.base,
+            catalog_refs(&candidate.scope, &candidate.base),
         )?;
         crate::production::staging_sqlite::check_refs(
             self.conn,
             &candidate.candidate_version,
-            &candidate.proposed,
+            catalog_refs(&candidate.scope, &candidate.proposed),
         )?;
         let owner =
             crate::catalog::sqlite_metadata::asset_version(self.conn, &candidate.base_version)?

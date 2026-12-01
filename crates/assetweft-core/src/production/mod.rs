@@ -4,6 +4,7 @@ pub(crate) mod initialization_application;
 pub(crate) mod initialization_ports;
 #[path = "../sqlite/initialization.rs"]
 pub(crate) mod initialization_sqlite;
+pub(crate) mod local_retime_application;
 pub(crate) mod ports;
 pub(crate) mod rigged_simple;
 pub(crate) mod staging_application;

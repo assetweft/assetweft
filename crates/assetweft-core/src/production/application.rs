@@ -60,13 +60,20 @@ pub(crate) fn attempt(
     let candidate = ports
         .candidate(id)?
         .ok_or(AcceptanceError::InvalidInput("missing candidate"))?;
-    let structural_contract = candidate
-        .contract
-        .as_ref()
-        .filter(|c| c.contract_id == super::rigged_simple::STRUCTURE);
+    let structural_contract = candidate.contract.as_ref().filter(|c| {
+        matches!(
+            c.contract_id.as_str(),
+            super::rigged_simple::STRUCTURE | super::local_retime_application::STRUCTURE
+        )
+    });
     if let Some(contract) = structural_contract {
-        super::rigged_simple::check_contract(contract)?;
-        let report = super::rigged_simple::check_pair(ports, &candidate)?;
+        let report = if contract.contract_id == super::local_retime_application::STRUCTURE {
+            super::local_retime_application::check_contract(contract)?;
+            super::local_retime_application::recheck(ports, &candidate)?
+        } else {
+            super::rigged_simple::check_contract(contract)?;
+            super::rigged_simple::check_pair(ports, &candidate)?
+        };
         let decision = if report_passes(&report, 2) {
             Decision::Eligible(report)
         } else {
@@ -146,6 +153,15 @@ mod tests {
             _: &str,
         ) -> Result<crate::production::rigged_simple::CheckedOwner, AcceptanceError> {
             panic!("fixture contract reached Rigged Simple validation")
+        }
+    }
+    impl super::super::local_retime_application::LoadOwner for Ports {
+        fn load_local_retime_owner(
+            &mut self,
+            _: &str,
+            _: bool,
+        ) -> Result<super::super::local_retime_application::Checked, AcceptanceError> {
+            panic!("fixture contract reached local retime validation")
         }
     }
     impl AcceptanceInputs for Ports {

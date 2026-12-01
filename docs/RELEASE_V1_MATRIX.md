@@ -45,7 +45,7 @@
 | AW-032 | Workbench A–C | [本地 Workbench](../apps/workbench/README.md) 的 Catalog、Generation & Budgets、Incremental Candidates、Capabilities；[Native CI] 执行适用的 `check:tokens` / `npm test` / Tauri 检查，实时专业编辑与产品验收 `NOT_RUN` |
 | AW-033 | CLI、共享入口与可选 MCP/SDK | [CLI 文档](../crates/assetweft-cli/README.md) 与 [CLI 测试] → `VERIFIED_OFFLINE`；可选 MCP/SDK `NOT_RUN` |
 | AW-034 | Skill 与两条操作配方 | [离线配方](../skills/assetweft-cli/eval_recipe.sh) 与 [复用恢复配方](../skills/assetweft-cli/eval_extended_recipe.sh)，相关 Core/CLI 由 [C1] 测试；本轮独立配方执行及真实 Agent 观察 `NOT_RUN` |
-| AW-035 | 角色闭环、表现包与 BM-01..BM-06 | A 固定本地 G1 案例经[动作改时契约](../crates/assetweft-core/src/production/CONTRACT.md#local-motion-retime)验收并导出原版和修订 1。Godot 4.7.2 在 macOS 原生无显示回放与 Linux llvmpipe 视口渲染通过，挥击 1.500 → 2.375 秒，待机保持 4.000 秒。B 从同一 G1 的修订 1 派生一套固定本地表现包，已在 Godot 4.7.2 实跑六段骨骼动画（待机、移动、普攻、技能、受击、死亡）及按时序触发的特效，实录离线混音包含五类音效和两句普通话语音。[Cesium 角色闭环夹具](../examples/rigged-simple/verify_character_loop.sh)与 B/C [表现包]、[非角色套件]夹具 `VERIFIED_OFFLINE`。原版 Chaos Boss、通用角色编辑、其他引擎（含 B 的 Unity/Unreal）、C 真实资产运行、独立真人 TA 与用户验收及分发 `NOT_RUN`。 |
+| AW-035 | 角色闭环、表现包与 BM-01..BM-06 | A 固定本地 G1 案例经[动作改时契约](../crates/assetweft-core/src/production/CONTRACT.md#local-motion-retime)验收并导出原版和修订 1。Godot 4.7.2 在 macOS 原生无显示回放与 Linux llvmpipe 视口渲染通过，挥击 1.500 → 2.375 秒，待机保持 4.000 秒。B 从同一 G1 的修订 1 派生一套固定本地表现包，已在 Godot 4.7.2 实跑六段骨骼动画（待机、移动、普攻、技能、受击、死亡）及按时序触发的特效，实录离线混音包含五类音效和两句普通话语音。同一 GLB（SHA-256 前缀 `8d8aba49`）在 macOS 的 Unity 6000.0.85f2（Metal）实录完整回放及技能打断重播，每次完整播放 309 帧、24 fps，十次声音触发均在一帧内。打断时十个特效和两个音源清零，保持 26 帧后从头播放。[Cesium 角色闭环夹具](../examples/rigged-simple/verify_character_loop.sh)与 B/C [表现包]、[非角色套件]夹具 `VERIFIED_OFFLINE`。原版 Chaos Boss、通用角色编辑、B 的 Unreal、Unity 实体键盘与扬声器验收、C 真实资产运行、独立真人 TA 与用户验收及分发 `NOT_RUN`。 |
 | AW-036 | 技术预览与公开发行 | [技术预览](TECH_PREVIEW.md)、[预览门禁](../tools/tech_preview_check.py)、[矩阵门禁](../tools/test_release_v1_matrix.py) → `VERIFIED_OFFLINE`；公开完整 V1、installer code-signing/notarization 与签名更新 `NOT_RUN` |
 | AW-037 | 可选账户与自愿统计 | [Workbench](../apps/workbench/README.md) 启动无需账户；账户与遥测入口 `NOT_RUN` |
 | AW-038 | 可选 GitHub 项目工作流 | [本地生产契约](../crates/assetweft-core/src/production/CONTRACT.md)；产品内 GitHub 远端任务 `NOT_RUN` |
@@ -74,7 +74,7 @@
 
 核心运行时为本地 Rust CLI/Core 和嵌入式 SQLite/CAS。桌面增加对应系统 WebView（macOS WKWebView、Windows WebView2，Linux 原生验收 `NOT_RUN`）。构建和复验使用 Rust、Node.js、Python 3，非角色套件另用 sqlite3 CLI。仓库 [预览门禁](../tools/tech_preview_check.py) 检查禁用依赖及字面 Python 启动入口。PostgreSQL、常驻守护进程、LLM、Python 运行时与云账号均无核心运行时要求；BYO Python、Blender 和外部引擎按独立检查选用。
 
-- Live Unity/Unreal/Godot editors、live paid GPU/TTS providers、real TA/user observations、installer code-signing/notarization 和 Windows/Linux native viewport captures → `NOT_RUN`。
+- AW-035 固定 G1 的 Godot、Unity 实测见上表。其余 Live Unity/Unreal/Godot editors、live paid GPU/TTS providers、real TA/user observations、installer code-signing/notarization 和 Windows/Linux native viewport captures → `NOT_RUN`。
 - 复验执行 `python3 -m unittest discover -s tools -p 'test_*.py'`、[C1]、[表现包]、[非角色套件] 与 #99 比较器正反对照。公开 V1 另需 AW-036:B 的三引擎、原生恢复、签名更新及许可准入证据。
 
 [C1]: ../.github/workflows/c1.yml

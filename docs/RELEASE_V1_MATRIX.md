@@ -45,7 +45,7 @@
 | AW-032 | Workbench A–C | [本地 Workbench](../apps/workbench/README.md) 的 Catalog、Generation & Budgets、Incremental Candidates、Capabilities；[Native CI] 执行适用的 `check:tokens` / `npm test` / Tauri 检查，实时专业编辑与产品验收 `NOT_RUN` |
 | AW-033 | CLI、共享入口与可选 MCP/SDK | [CLI 文档](../crates/assetweft-cli/README.md) 与 [CLI 测试] → `VERIFIED_OFFLINE`；可选 MCP/SDK `NOT_RUN` |
 | AW-034 | Skill 与两条操作配方 | [离线配方](../skills/assetweft-cli/eval_recipe.sh) 与 [复用恢复配方](../skills/assetweft-cli/eval_extended_recipe.sh)，相关 Core/CLI 由 [C1] 测试；本轮独立配方执行及真实 Agent 观察 `NOT_RUN` |
-| AW-035 | 角色闭环、表现包与 BM-01..BM-06 | `rigged-simple-components`，[角色闭环](../examples/rigged-simple/verify_character_loop.sh)、[表现包]、[非角色套件]；B/C 夹具 `VERIFIED_OFFLINE`；引擎、独立 TA 与用户验收 `NOT_RUN` |
+| AW-035 | 角色闭环、表现包与 BM-01..BM-06 | A 固定本地 G1 案例经[动作改时契约](../crates/assetweft-core/src/production/CONTRACT.md#local-motion-retime)验收并导出原版和修订 1。Godot 4.7.2 在 macOS 原生无显示回放与 Linux llvmpipe 视口渲染通过，挥击 1.500 → 2.375 秒，待机保持 4.000 秒。[Cesium 角色闭环夹具](../examples/rigged-simple/verify_character_loop.sh)与 B/C [表现包]、[非角色套件]夹具 `VERIFIED_OFFLINE`。通用角色编辑、其他引擎、B/C 真实资产运行、独立 TA 与用户验收 `NOT_RUN`。 |
 | AW-036 | 技术预览与公开发行 | [技术预览](TECH_PREVIEW.md)、[预览门禁](../tools/tech_preview_check.py)、[矩阵门禁](../tools/test_release_v1_matrix.py) → `VERIFIED_OFFLINE`；公开完整 V1、installer code-signing/notarization 与签名更新 `NOT_RUN` |
 | AW-037 | 可选账户与自愿统计 | [Workbench](../apps/workbench/README.md) 启动无需账户；账户与遥测入口 `NOT_RUN` |
 | AW-038 | 可选 GitHub 项目工作流 | [本地生产契约](../crates/assetweft-core/src/production/CONTRACT.md)；产品内 GitHub 远端任务 `NOT_RUN` |

@@ -9,7 +9,9 @@ pub(crate) struct BaseOwner {
     pub asset_id: String,
     pub source: String,
 }
-pub(crate) trait Initialization: super::rigged_simple::InspectOwner {
+pub(crate) trait Initialization:
+    super::rigged_simple::InspectOwner + super::local_retime_application::LoadOwner
+{
     fn base_owner(&mut self, version: &str) -> Result<BaseOwner, InitializationError>;
     fn snapshot(
         &mut self,

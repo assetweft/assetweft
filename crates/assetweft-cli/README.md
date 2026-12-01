@@ -994,6 +994,29 @@ GLB structure and exact locked dependencies are the extent of this decision.
 The structural receipt records visual quality, Blender playback, engine import and
 workflow scheduling as NOT_RUN. The workflow records the separately claimed step.
 
+### Accept a local sweep recovery retime
+
+Commit the original compound GLB with `catalog commit-object`. Keep the
+`LOCAL_PROJECT_EDIT` source and `LOCAL_TEST_ONLY` usage scope on both owners,
+with matching asset, input, authorization and license declarations. Leave
+component references empty. Initialize the base with this contract and include
+it in a BYTE proposal with `editable: ["motion"]`.
+
+```json
+{"contract_id":"LOCAL_MOTION_RETIME_STRUCTURE_V1","max_component_bytes":16777216,"required_quality":[]}
+```
+
+Use `candidate schedule-local-motion-retime --db DB --proposal FILE`. Claim the
+single `motion` step, materialize the base, run the local editor and record its
+outcome. Commit the resulting GLB and use `candidate propose --db DB --proposal FILE`
+and `candidate attempt --db DB --candidate-id ID`. Export either owner with
+`catalog materialize-export`. The contract preserves the full four-second
+`Idle_Loop` and doubles `InPlace_Sweep` recovery time after 0.625 seconds.
+Only the exclusive sweep timeline and its maximum may change. Acceptance
+remeasures the managed pair and uses the expected head and revision. The
+receipt covers local structural and BYTE checks. Engine playback, quality and
+rights verification have separate evidence.
+
 ## Local fixture candidate acceptance attempt (AW-033:B bounded slice)
 
 `candidate attempt --db EXISTING_DB --candidate-id ID` passes the ID verbatim to

@@ -25,6 +25,17 @@ impl crate::production::rigged_simple::InspectOwner for SqliteInitialization<'_>
         crate::production::staging_sqlite::inspect_rigged_owner(self.conn, self.root, version, pin)
     }
 }
+impl crate::production::local_retime_application::LoadOwner for SqliteInitialization<'_> {
+    fn load_local_retime_owner(
+        &mut self,
+        version: &str,
+        edited: bool,
+    ) -> Result<crate::production::local_retime_application::Checked, InitializationError> {
+        crate::production::staging_sqlite::load_local_retime_owner(
+            self.conn, self.root, version, edited,
+        )
+    }
+}
 impl Initialization for SqliteInitialization<'_> {
     fn base_owner(&mut self, version: &str) -> Result<BaseOwner, InitializationError> {
         let owner = crate::catalog::sqlite_metadata::asset_version(self.conn, version)?
@@ -62,7 +73,14 @@ fn initialize(
 ) -> Result<Current, LibraryError> {
     let (asset_id, version, contract, snapshots) = proof.into_parts();
     let _guard = guard(root)?;
-    check_refs(conn, version, &snapshots)?;
+    check_refs(
+        conn,
+        version,
+        crate::production::local_retime_application::catalog_refs(
+            &contract.contract_id,
+            &snapshots,
+        ),
+    )?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let result = crate::catalog::sqlite_store::initialize(&tx, &asset_id, version, contract)?;
     tx.commit()?;

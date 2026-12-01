@@ -52,6 +52,63 @@ impl super::staging_ports::RiggedSimpleStaging for SqliteStaging<'_> {
         rigged_simple_parts(self.conn, self.root, owner, expected_sha256).map(|owner| owner.parts)
     }
 }
+impl super::local_retime_application::LoadOwner for SqliteStaging<'_> {
+    fn load_local_retime_owner(
+        &mut self,
+        version: &str,
+        edited: bool,
+    ) -> Result<super::local_retime_application::Checked, StagingError> {
+        load_local_retime_owner(self.conn, self.root, version, edited)
+    }
+}
+
+pub(crate) fn load_local_retime_owner(
+    conn: &mut Connection,
+    root: &Path,
+    version: &str,
+    edited: bool,
+) -> Result<super::local_retime_application::Checked, StagingError> {
+    use crate::assurance::{RoleRequirement, SourceClass, SourceDeclaration, checks};
+    check_refs(conn, version, &[])?;
+    let metadata = crate::catalog::sqlite_metadata::asset_version(conn, version)?
+        .ok_or(StagingError::InvalidInput("local retime owner version"))?;
+    let object = measure_version(conn, root, &metadata, Some(MANAGED_BYTE_CEILING))?;
+    let bytes = crate::assurance::read_bounded(
+        &root.join("objects").join(&object.content_hash),
+        crate::assurance::ValidationLimits {
+            max_bytes: object.byte_length,
+        },
+    )
+    .map_err(|e| StagingError::Io(e.to_string()))?;
+    let sweep =
+        crate::motion::local_retime::inspect(&bytes, edited).map_err(StagingError::InvalidInput)?;
+    let requirement = RoleRequirement::AnimatedCharacter;
+    let checked = checks::validate_bytes(
+        &bytes,
+        requirement,
+        SourceDeclaration::declared(SourceClass::Unknown),
+    );
+    let structure = ComponentEvidence {
+        role: if edited {
+            "candidate_owner"
+        } else {
+            "base_owner"
+        }
+        .into(),
+        version_id: version.into(),
+        sha256: checked.file_sha256,
+        checker_version: checked.checker_version.into(),
+        requirement: requirement.as_str().into(),
+        format_status: checked.format_status.as_str().into(),
+        role_status: checked.role.status.as_str().into(),
+        not_run: checked.not_run.iter().map(|s| (*s).into()).collect(),
+    };
+    Ok(super::local_retime_application::Checked {
+        metadata,
+        sweep,
+        structure,
+    })
+}
 struct RiggedSimpleParts {
     metadata: crate::library::AssetVersion,
     parts: Vec<ComponentSnapshot>,
@@ -188,6 +245,7 @@ fn freeze(
         (&candidate.base_version, &candidate.base),
         (&candidate.candidate_version, &candidate.proposed),
     ] {
+        let measured = super::local_retime_application::catalog_refs(&candidate.scope, measured);
         let refs = crate::catalog::sqlite_metadata::component_references(conn, owner)?;
         if refs.len() != measured.len()
             || refs

@@ -5,7 +5,10 @@ use assetweft_core::{
     LockMode,
     application::Application,
     assurance as val,
-    candidate::{Acceptance, FixtureContract, Proposal, RIGGED_SIMPLE_MOTION_STRUCTURE_V1},
+    candidate::{
+        Acceptance, FixtureContract, LOCAL_MOTION_RETIME_STRUCTURE_V1, Proposal,
+        RIGGED_SIMPLE_MOTION_STRUCTURE_V1,
+    },
     library::ComponentRole,
     production::specification as spec,
     workflow::{Outcome, State, Step, StepRecord},
@@ -156,30 +159,54 @@ pub(super) fn candidate_write_response(
                 Err(e) => return finish(2, "INVALID_INPUT", json!([e]), Value::Null),
             };
             let version = args.get_one::<String>("version-id").expect("required");
-            let scope = if contract.contract_id == RIGGED_SIMPLE_MOTION_STRUCTURE_V1 {
-                "initialized_local_rigged_simple_current"
-            } else {
-                "initialized_local_fixture_current"
+            let scope = match contract.contract_id.as_str() {
+                LOCAL_MOTION_RETIME_STRUCTURE_V1 => "initialized_local_motion_retime_current",
+                RIGGED_SIMPLE_MOTION_STRUCTURE_V1 => "initialized_local_rigged_simple_current",
+                _ => "initialized_local_fixture_current",
             };
             app.initialize_candidate_current(version, &contract)
                 .map(|current| json!({"scope":scope,"current":current}))
         }
-        "propose" | "propose-rigged-simple-motion" | "schedule-rigged-simple-motion" => {
+        "propose"
+        | "propose-rigged-simple-motion"
+        | "schedule-rigged-simple-motion"
+        | "schedule-local-motion-retime" => {
             let path = args.get_one::<PathBuf>("proposal").expect("required");
             let ProposalObject(proposal) = match read_json(path, limits, "proposal") {
                 Ok(input) => input,
                 Err(e) => return finish(2, "INVALID_INPUT", json!([e]), Value::Null),
             };
-            if action == "schedule-rigged-simple-motion" {
-                app.schedule_rigged_simple_motion(&proposal).map(|base| json!({
-                    "scope": "scheduled_rigged_simple_motion", "run_id": proposal.id,
+            if matches!(
+                action,
+                "schedule-rigged-simple-motion" | "schedule-local-motion-retime"
+            ) {
+                let (scope, scheduled) = if action == "schedule-local-motion-retime" {
+                    (
+                        "scheduled_local_motion_retime",
+                        app.schedule_local_motion_retime(&proposal),
+                    )
+                } else {
+                    (
+                        "scheduled_rigged_simple_motion",
+                        app.schedule_rigged_simple_motion(&proposal),
+                    )
+                };
+                scheduled.map(|base| json!({
+                    "scope": scope, "run_id": proposal.id,
                     "base_version": proposal.base_version, "expected_revision": proposal.expected_revision,
                     "candidate_version": proposal.candidate_version, "base": base
                 }))
             } else if action == "propose-rigged-simple-motion" {
                 app.propose_rigged_simple_motion(&proposal).map(|candidate| json!({"scope":"staged_rigged_simple_motion_candidate","candidate":candidate}))
             } else {
-                app.propose_candidate(&proposal).map(|candidate| json!({"scope":"staged_local_byte_fixture_candidate","candidate":candidate}))
+                app.propose_candidate(&proposal).map(|candidate| {
+                    let scope = if candidate.scope == LOCAL_MOTION_RETIME_STRUCTURE_V1 {
+                        "staged_local_motion_retime_candidate"
+                    } else {
+                        "staged_local_byte_fixture_candidate"
+                    };
+                    json!({"scope":scope,"candidate":candidate})
+                })
             }
         }
         _ => unreachable!("clap grammar"),
@@ -239,11 +266,10 @@ pub(super) fn candidate_response(
                 | Acceptance::NotRun { candidate, .. }
                 | Acceptance::Rejected { candidate, .. } => candidate,
             };
-            let scoped = candidate.scope == RIGGED_SIMPLE_MOTION_STRUCTURE_V1;
-            let scope = if scoped {
-                "local_rigged_simple_structure_attempt"
-            } else {
-                "local_fixture_candidate_acceptance_attempt"
+            let scope = match candidate.scope.as_str() {
+                LOCAL_MOTION_RETIME_STRUCTURE_V1 => "local_motion_retime_structure_attempt",
+                RIGGED_SIMPLE_MOTION_STRUCTURE_V1 => "local_rigged_simple_structure_attempt",
+                _ => "local_fixture_candidate_acceptance_attempt",
             };
             let (code, status, errors) = match &receipt {
                 Acceptance::Accepted { .. } => (0, "PASS", json!([])),
@@ -253,10 +279,10 @@ pub(super) fn candidate_response(
                     json!([error(
                         "candidate",
                         "REJECTED",
-                        if scoped {
-                            "Rigged Simple structure rejected"
-                        } else {
-                            "Local fixture candidate acceptance rejected"
+                        match candidate.scope.as_str() {
+                            LOCAL_MOTION_RETIME_STRUCTURE_V1 => "Local motion retime structure rejected",
+                            RIGGED_SIMPLE_MOTION_STRUCTURE_V1 => "Rigged Simple structure rejected",
+                            _ => "Local fixture candidate acceptance rejected",
                         }
                     )]),
                 ),
@@ -275,10 +301,10 @@ pub(super) fn candidate_response(
                     json!([error(
                         "candidate",
                         "NOT_RUN",
-                        if scoped {
-                            "Rigged Simple structure NOT_RUN; see exact core receipt"
-                        } else {
-                            "Local fixture candidate acceptance NOT_RUN; see exact core receipt"
+                        match candidate.scope.as_str() {
+                            LOCAL_MOTION_RETIME_STRUCTURE_V1 => "Local motion retime structure NOT_RUN; see exact core receipt",
+                            RIGGED_SIMPLE_MOTION_STRUCTURE_V1 => "Rigged Simple structure NOT_RUN; see exact core receipt",
+                            _ => "Local fixture candidate acceptance NOT_RUN; see exact core receipt",
                         }
                     )]),
                 ),

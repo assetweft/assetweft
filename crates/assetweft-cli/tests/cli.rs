@@ -7382,6 +7382,8 @@ fn motion_stance_uses_declared_role_and_sampled_world_contact() {
     run(&out_of_range, "grounded-humanoid", 3, "NOT_RUN");
 }
 
+#[path = "candidate/local_retime.rs"]
+mod local_retime;
 #[path = "candidate/rigged_simple.rs"]
 mod rigged_simple;
 

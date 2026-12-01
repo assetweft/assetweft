@@ -152,3 +152,20 @@ The returned base snapshot identifies the inputs used for planning. A concurrent
 head advance after planning is adjudicated by the existing acceptance CAS.
 Scheduling, claim, driver invocation, outcome recording and structural acceptance
 each have separate evidence. The structural receipt retains its historical scope.
+
+## Local motion retime
+
+`LOCAL_MOTION_RETIME_STRUCTURE_V1` admits compound managed GLB owners with the
+same local project source identity and local-test scope. The generated motion
+snapshot binds the whole owner SHA-256. The contract requires empty Catalog
+component references. The same initialization and acceptance transactions
+protect the head and receipt.
+
+The structural gate requires two embedded, linear clips with separate packed
+FLOAT clocks and no extensions, sparse accessors or images. The sweep view must
+be exclusive and non-overlapping. The locked JSON literals and BIN bytes must
+match outside that view and its accessor maximum. The loader checks ordered
+finite times and matching bounds, and Production checks every edited sweep
+sample against the recovery retime rule. Scheduling creates one motion step.
+The workflow records the local editor outcome. The acceptance receipt is
+derived from CAS bytes and the expected current revision.

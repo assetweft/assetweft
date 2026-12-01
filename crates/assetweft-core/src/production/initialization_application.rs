@@ -27,6 +27,16 @@ pub(crate) fn initialize(
     if !id_ok(version) {
         return Err(InitializationError::InvalidInput("version identity"));
     }
+    if contract.contract_id == super::local_retime_application::STRUCTURE {
+        super::local_retime_application::check_contract(contract)?;
+        let base = super::local_retime_application::check_owner(port, version, false)?;
+        return port.initialize(VerifiedInitialization {
+            asset_id: base.asset_id().into(),
+            version,
+            contract,
+            snapshots: base.snapshots(),
+        });
+    }
     if contract.contract_id == super::rigged_simple::STRUCTURE {
         super::rigged_simple::check_contract(contract)?;
         let base = super::rigged_simple::check_base(port, version)?;
@@ -130,6 +140,15 @@ mod tests {
             _: &str,
         ) -> Result<crate::production::rigged_simple::CheckedOwner, InitializationError> {
             panic!("fixture contract reached Rigged Simple validation")
+        }
+    }
+    impl super::super::local_retime_application::LoadOwner for Port {
+        fn load_local_retime_owner(
+            &mut self,
+            _: &str,
+            _: bool,
+        ) -> Result<super::super::local_retime_application::Checked, InitializationError> {
+            panic!("fixture contract reached local retime validation")
         }
     }
     impl Initialization for Port {

@@ -499,13 +499,23 @@ impl Application {
         &mut self,
         proposal: &crate::candidate::Proposal,
     ) -> Result<crate::candidate::Candidate, LibraryError> {
-        crate::production::staging_application::propose(
-            &mut crate::production::staging_sqlite::SqliteStaging {
-                conn: &mut self.connection,
-                root: &self.library_root,
-            },
-            proposal,
-        )
+        use crate::production::{
+            local_retime_application as local_retime, staging_application,
+            staging_sqlite::SqliteStaging,
+        };
+        let mut port = SqliteStaging {
+            conn: &mut self.connection,
+            root: &self.library_root,
+        };
+        if proposal
+            .contract
+            .as_ref()
+            .is_some_and(|c| c.contract_id == local_retime::STRUCTURE)
+        {
+            staging_application::propose_local_retime(&mut port, proposal)
+        } else {
+            staging_application::propose(&mut port, proposal)
+        }
         .map_err(Into::into)
     }
     /// Schedule the pinned idle/strike edit against its initialized BYTE-locked base.
@@ -525,6 +535,50 @@ impl Application {
                 "expected structural motion-only BYTE edit",
             ));
         }
+        self.require_motion_head(proposal)?;
+        let base = crate::production::staging_sqlite::SqliteStaging {
+            conn: &mut self.connection,
+            root: &self.library_root,
+        }
+        .rigged_simple_snapshot(
+            &proposal.base_version,
+            crate::assurance::rig_blender::RIGGED_SIMPLE,
+        )?;
+        let steps = rigged_simple::affected_steps(&base, &editable)?;
+        self.create_workflow(&proposal.id, &steps)?;
+        Ok(base)
+    }
+    /// Schedules the single local motion step for a verified compound GLB base.
+    /// # Errors
+    /// Rejects unsupported trajectory profiles, stale heads and duplicate workflow runs.
+    pub fn schedule_local_motion_retime(
+        &mut self,
+        proposal: &crate::candidate::Proposal,
+    ) -> Result<Vec<crate::candidate::ComponentSnapshot>, LibraryError> {
+        use crate::production::{
+            local_retime_application as local_retime, rigged_simple, staging_application,
+            staging_sqlite::SqliteStaging,
+        };
+        let editable = staging_application::local_retime_editable(proposal)?;
+        self.require_motion_head(proposal)?;
+        let base = local_retime::check_owner(
+            &mut SqliteStaging {
+                conn: &mut self.connection,
+                root: &self.library_root,
+            },
+            &proposal.base_version,
+            false,
+        )?
+        .snapshots();
+        let steps = rigged_simple::affected_steps(&base, &editable)?;
+        self.create_workflow(&proposal.id, &steps)?;
+        Ok(base)
+    }
+
+    fn require_motion_head(
+        &mut self,
+        proposal: &crate::candidate::Proposal,
+    ) -> Result<(), LibraryError> {
         let owner = self
             .asset_version(&proposal.base_version)?
             .ok_or(LibraryError::InvalidInput("base version"))?;
@@ -539,17 +593,7 @@ impl Application {
                 "base revision or contract mismatch",
             ));
         }
-        let base = crate::production::staging_sqlite::SqliteStaging {
-            conn: &mut self.connection,
-            root: &self.library_root,
-        }
-        .rigged_simple_snapshot(
-            &head.version_id,
-            crate::assurance::rig_blender::RIGGED_SIMPLE,
-        )?;
-        let steps = rigged_simple::affected_steps(&base, &editable)?;
-        self.create_workflow(&proposal.id, &steps)?;
-        Ok(base)
+        Ok(())
     }
     /// Freeze the motion-only BYTE proposal for the pinned Cesium original and its idle/strike derivative.
     /// # Errors

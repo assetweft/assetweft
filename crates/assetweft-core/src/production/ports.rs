@@ -15,7 +15,9 @@ pub(crate) enum AcceptanceError {
     InvalidInput(&'static str),
     UnknownValue(String),
 }
-pub(crate) trait AcceptanceInputs: super::rigged_simple::InspectOwner {
+pub(crate) trait AcceptanceInputs:
+    super::rigged_simple::InspectOwner + super::local_retime_application::LoadOwner
+{
     fn existing_receipt(&mut self, id: &str) -> Result<Option<Acceptance>, AcceptanceError>;
     fn candidate(&mut self, id: &str) -> Result<Option<Candidate>, AcceptanceError>;
     fn validate_proposed(
